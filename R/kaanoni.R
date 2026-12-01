@@ -190,11 +190,17 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
 .empty_errors <- data.frame(type=character(),start=numeric(),end=numeric(),
                             voices=character(),notes=character(),detail=character())
 
-.evaluate <- function(n, o, pair_only=FALSE) {
+.evaluate <- function(n, o, pair_only=FALSE, left_count=NULL) {
   on <- n$onset; duration <- n$duration; en <- on+duration
   pitch <- n$pitch; voice <- n$voice
-  by_voice <- split(seq_along(voice),voice)
-  ordered <- lapply(by_voice,function(rows) rows[order(on[rows])])
+  if(is.null(left_count)) {
+    by_voice <- split(seq_along(voice),voice)
+    ordered <- lapply(by_voice,function(rows) rows[order(on[rows])])
+  } else {
+    by_voice <- list(seq_len(left_count),seq.int(left_count+1L,length(on)))
+    names(by_voice) <- as.character(voice[c(1L,left_count+1L)])
+    ordered <- by_voice
+  }
   prev <- following <- weak_prev <- weak_next <- rep(NA_integer_,length(on))
   if(o$dissonances || isTRUE(o$allow_weak_steps)) {
     for(rows in by_voice) {
@@ -216,7 +222,7 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
     if(.octave_match(on,duration,pitch,a,b)) add('doubling',min(on[a]),max(en[a]),
       c(voice[a[1]],voice[b[1]]),sort(c(a,b)),'Sama teema samanaikaisesti unisonossa tai oktaavissa')
   }
-  times <- sort(unique(round(c(on,en),9)))
+  times <- sort.int(unique(round(c(on,en),9)),method='radix')
   raw_times <- if(!pair_only) sort(unique(c(on,en))) else NULL
   # Pidä konsonanssin alkuperäinen pyöristämätön aikaruudukko.
   timeline <- if(pair_only || identical(times,raw_times)) times else sort(unique(c(times,raw_times)))
@@ -228,27 +234,51 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   counted_pairs <- new.env(hash=TRUE,parent=emptyenv())
   counted_chords <- new.env(hash=TRUE,parent=emptyenv())
   allowed <- (0:11) %in% o$allowed_intervals
-  starts <- order(on); ends <- order(en)
   thresholds <- timeline+1e-8
-  started <- findInterval(thresholds,on[starts])
-  ended <- findInterval(thresholds,en[ends])
-  start_at <- end_at <- 0L
-  rows <- integer()
-  rule_at <- match(timeline,times,nomatch=0L)
+  pair_rows <- NULL
+  events <- seq_along(timeline)
+  # Search variants arrive as two blocks in onset order. On the monophonic
+  # path, the last start identifies the sounding note when one is active.
+  if(!is.null(left_count)) {
+    active <- lapply(by_voice,function(rows) {
+      if(is.unsorted(en[rows])) return(NULL)
+      starts <- findInterval(thresholds,on[rows])
+      count <- starts-findInterval(thresholds,en[rows])
+      if(any(count>1L)) return(NULL)
+      ifelse(count==1L,starts+rows[1L]-1L,0L)
+    })
+    if(all(lengths(active)>0L)) {
+      pair_rows <- active
+      events <- which(active[[1L]]>0L & active[[2L]]>0L & events<length(times))
+    }
+  }
+  if(is.null(pair_rows)) {
+    starts <- order(on); ends <- order(en)
+    started <- findInterval(thresholds,on[starts])
+    ended <- findInterval(thresholds,en[ends])
+    start_at <- end_at <- 0L
+    rows <- integer()
+  }
+  rule_at <- if(!pair_only) match(timeline,times,nomatch=0L)
   raw_at <- if(!pair_only) match(timeline,raw_times,nomatch=0L)
-  for(k in seq_along(timeline)) {
-    i <- rule_at[k]; j <- if(pair_only) 0L else raw_at[k]
+  for(k in events) {
+    i <- if(pair_only) k else rule_at[k]
+    j <- if(pair_only) 0L else raw_at[k]
     rules <- i>0L && i<length(times)
     consonance <- j>0L && j<length(raw_times)
     if(!rules && !consonance) next
     t <- timeline[k]
-    if(started[k]>start_at) {
-      rows <- sort(c(rows,starts[seq.int(start_at+1L,started[k])]))
-      start_at <- started[k]
-    }
-    if(ended[k]>end_at) {
-      rows <- rows[!rows %in% ends[seq.int(end_at+1L,ended[k])]]
-      end_at <- ended[k]
+    if(!is.null(pair_rows)) {
+      rows <- c(pair_rows[[1L]][k],pair_rows[[2L]][k])
+    } else {
+      if(started[k]>start_at) {
+        rows <- sort(c(rows,starts[seq.int(start_at+1L,started[k])]))
+        start_at <- started[k]
+      }
+      if(ended[k]>end_at) {
+        rows <- rows[!rows %in% ends[seq.int(end_at+1L,ended[k])]]
+        end_at <- ended[k]
+      }
     }
     size <- length(rows)
     if(rules && !pair_only && size==o$voices) {
@@ -515,9 +545,21 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   if(isTRUE(o$stop_after_results)) grid <- grid[with(grid,
     order(match(f,c('O','I','R','RI')),abs(log(a)),d,abs(p))),,drop=FALSE]
   if(!is.null(checkpoint)) grid <- checkpoint$grid
+  # Inversion and transposition change pitches only. Match numeric values
+  # before forming the key so close but distinct delays remain distinct.
+  timing_keys <- with(grid,paste(t,f %in% c('R','RI'),match(a,unique(a)),match(d,unique(d)),sep='/'))
   variants <- if(is.null(checkpoint)) new.env(hash=TRUE,parent=emptyenv()) else checkpoint$variants
-  pairs <- if(is.null(checkpoint)) new.env(hash=TRUE,parent=emptyenv()) else checkpoint$pairs
+  # Separate roots retain their own metric rules. Sparse buckets avoid
+  # allocating a variant-by-variant matrix for every pair of voice positions.
+  pair_stride <- as.double(nrow(grid))
+  compact_keys <- pair_stride*(pair_stride+1)<=.Machine$integer.max
+  pairs_per_root <- choose(o$voices,2)
+  pair_slots <- outer(seq_len(o$voices),seq_len(o$voices),function(left,right)
+    (right-1L)*(right-2L)/2L+left)
+  pairs <- if(is.null(checkpoint)) replicate(length(themes)*pairs_per_root,
+    new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE) else checkpoint$pairs
   variant_hits <- pair_hits <- temporal_rejects <- 0L
+  timing_hits <- timing_checks <- 0L
   reason_names <- c('doubling','range','overlap','parallel','crossing','leap','harmony_limit','sonority','set','other')
   rejected <- matrix(0L,nrow=length(themes),ncol=length(reason_names),dimnames=list(vapply(themes,function(t)t$name,character(1)),reason_names))
   examples <- list(); example_counts <- setNames(integer(length(reason_names)),reason_names)
@@ -555,27 +597,54 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     list(on=ts[active & !c(FALSE,head(active,-1L))],
          off=ts[!active & c(FALSE,head(active,-1L))])
   }
+  overlap_for <- function(frame,x,key) {
+    cached <- frame$timing[[key]]
+    if(!is.null(cached)) {
+      timing_hits <<- timing_hits+1L
+      return(cached)
+    }
+    upper <- if(length(frame$on)) max(0,min(tail(frame$off,1L),max(x$onset+x$duration))-
+      max(frame$on[1L],x$onset[1L])) else 0
+    playing <- FALSE
+    if(upper+1e-8>=o$min_overlap) {
+      timing_checks <<- timing_checks+1L
+      intersection <- intersect_playing(frame$on,frame$off,x)
+      if(sum(intersection$off-intersection$on)+1e-8>=o$min_overlap) playing <- intersection
+    }
+    frame$timing[[key]] <- playing
+    playing
+  }
   pair_score <- function(left,right,left_id,right_id,lv,rv,root) {
-    key <- paste(root,lv,rv,left_id,right_id,sep='/')
-    if(exists(key,pairs,inherits=FALSE)) {
+    bucket <- pairs[[(root-1L)*pairs_per_root+pair_slots[lv,rv]]]
+    key <- if(compact_keys) as.character(as.integer(left_id*pair_stride+right_id)) else
+      paste(left_id,right_id,sep='/')
+    cached <- bucket[[key]]
+    if(!is.null(cached)) {
       pair_hits <<- pair_hits+1L
-      return(get(key,pairs,inherits=FALSE))
+      return(cached)
     }
     n <- list(onset=c(left$onset,right$onset),duration=c(left$duration,right$duration),
               pitch=c(left$pitch,right$pitch),voice=c(left$voice,right$voice))
-    e <- .evaluate(n,o,pair_only=TRUE)
+    e <- .evaluate(n,o,pair_only=TRUE,left_count=nrow(left))
     value <- c(hard=e$hard,harmony=e$harmony)
     attr(value,'reason') <- if(e$hard>0) e$errors$type[1L] else 'harmony_limit'
     attr(value,'example') <- e$errors
-    assign(key,value,pairs); value
+    bucket[[key]] <- value
+    value
   }
   # Jokaisen teeman DFS-pino ja seuraavan muunnoksen indeksi sailyvat hakuvuorojen valilla.
   roots <- if(!is.null(checkpoint)) checkpoint$roots else lapply(seq_along(themes),function(t) {
     n <- .variation(themes[[t]],voice=1)
-    settings <- data.frame(voice=1,theme=themes[[t]]$name,form='O',factor=1,delay=0,transposition=0)
-    list(stack=list(list(parts=list(n),on=n$onset,off=n$onset+n$duration,settings=settings,ids=0L,next_id=1L)),
+    list(stack=list(list(parts=list(n),on=n$onset,off=n$onset+n$duration,ids=0L,next_id=1L,
+      timing=new.env(hash=TRUE,parent=emptyenv()))),
       choices=if(o$mode=='canon') which(grid$t==t) else seq_len(nrow(grid)))
   })
+  build_settings <- function(root,ids) {
+    g <- grid[ids,,drop=FALSE]
+    data.frame(voice=as.numeric(seq_len(length(ids)+1L)),theme=theme_names[c(root,g$t)],
+      form=c('O',g$f),factor=c(1,g$a),delay=c(0,g$d),transposition=c(0,g$p))
+  }
+  theme_names <- vapply(themes,function(t)t$name,character(1))
   now <- started
   while(now<scan_deadline && any(vapply(roots,function(x) length(x$stack)>0,logical(1)))) {
     if(tested>=o$max_candidates || enough()) break
@@ -611,9 +680,9 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         duplicate <- any(vapply(frame$parts,.same_octave_voice,logical(1),b=x))
         if(duplicate) {reject('doubling',id,voice);next}
         if(!o$repair && any(x$pitch<o$ranges[[voice]][1] | x$pitch>o$ranges[[voice]][2])) {reject('range',id,voice);next}
-        playing <- intersect_playing(frame$on,frame$off,x)
+        playing <- overlap_for(frame,x,timing_keys[id])
         # Lisattava aani voi vain vahentaa kaikkien aanten yhteista soivaa aikaa.
-        if(sum(playing$off-playing$on)+1e-8<o$min_overlap) {
+        if(identical(playing,FALSE)) {
           temporal_rejects <- temporal_rejects+1L;reject('overlap',id,voice);next
         }
         if(!o$repair) {
@@ -628,18 +697,17 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           total_harmony <- (if(is.null(frame$harmony)) 0 else frame$harmony)+harmony
           if(total_harmony>o$max_harmony_errors) {reject('harmony_limit',id,voice);next}
         } else total_harmony <- 0
-        g <- grid[id,]
-        settings <- rbind(frame$settings,data.frame(voice=voice,theme=themes[[g$t]]$name,
-          form=g$f,factor=g$a,delay=g$d,transposition=g$p))
         if(voice==o$voices) {
           tested <- tested+1L
           # Lopullinen tarkistus on aina sama kaikissa hakutavoissa.
           combined <- do.call(rbind,c(frame$parts,list(x)))
           ev <- kaanoni_evaluate(combined,o)
           if(ev$sonority_count<o$min_sonorities) {reject('sonority',id,voice);next}
-          if(ev$valid) add_result(combined,ev,numeric(),settings,'unchanged') else if(o$repair) {
+          if(ev$valid) {
+            add_result(combined,ev,numeric(),build_settings(root,c(frame$ids[-1L],id)),'unchanged')
+          } else if(o$repair) {
             pending[[length(pending)+1L]] <- list(notes=combined,evaluation=ev,
-              settings=settings,meter=o$meter,resume=NULL)
+              settings=build_settings(root,c(frame$ids[-1L],id)),meter=o$meter,resume=NULL)
           } else {
             hard_rows <- which(!ev$errors$type %in% c('harmony','set'))
             harmony_rows <- which(ev$errors$type=='harmony')
@@ -656,8 +724,9 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
             reject(reason,id,voice,ev$errors[row,,drop=FALSE])
           }
         } else {
-          roots[[root]]$stack[[depth+1L]] <- list(parts=c(frame$parts,list(x)),on=playing$on,off=playing$off,settings=settings,
-            ids=c(frame$ids,id),next_id=1L,harmony=total_harmony)
+          roots[[root]]$stack[[depth+1L]] <- list(parts=c(frame$parts,list(x)),on=playing$on,off=playing$off,
+            ids=c(frame$ids,id),next_id=1L,harmony=total_harmony,
+            timing=new.env(hash=TRUE,parent=emptyenv()))
         }
       }
     }
@@ -710,7 +779,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         if(!exhausted) 'scan_time_limit' else if(repair_limited>0) 'repair_limit' else 'complete',
       repair_pending=length(pending),repair_attempted=repair_attempted,repair_limited=repair_limited),
     stats=list(expanded=expanded,roots_visited=roots_visited,variant_cache_hits=variant_hits,
-      pair_cache_hits=pair_hits,temporal_rejects=temporal_rejects),
+      pair_cache_hits=pair_hits,temporal_rejects=temporal_rejects,
+      timing_cache_hits=timing_hits,timing_exact_checks=timing_checks),
     status=if(stopped_results) 'result_limit' else if(exhausted && !o$repair) 'exhaustive' else if(exhausted && repair_limited==0) 'geometry_exhausted_heuristic_repair' else 'search_limit',
     repair_attempted=repair_attempted,options=o),class='kaanoni_result')
   if(keep_checkpoint) attr(result,'checkpoint') <- next_checkpoint
@@ -846,6 +916,12 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
         n$pitch[rows[at]]
       },numeric(1))
     }
+    path_totals <- function(pool) vapply(pool,function(r) {
+      overlap <- r$evaluation$overlap
+      consonance <- if(is.finite(r$consonance)) r$consonance else 0
+      c(r$evaluation$harmony,overlap,r$changed_sources,r$movement,consonance*overlap)
+    },numeric(5))
+    totals <- path_totals(pools[[1]])
     last_pitch <- lapply(pools[[1]],edge_pitch,last=TRUE)
     boundary <- numeric(length(paths))
     if(length(pools)>1) for(i in 2:length(pools)) {
@@ -853,19 +929,18 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
       choice <- rep(seq_along(pools[[i]]),times=length(paths))
       next_first <- lapply(pools[[i]],edge_pitch)
       next_last <- lapply(pools[[i]],edge_pitch,last=TRUE)
+      next_totals <- totals[,parent,drop=FALSE]+path_totals(pools[[i]])[,choice,drop=FALSE]
       scores <- lapply(seq_along(parent),function(k) {
-        path <- c(paths[[parent[k]]],list(pools[[i]][[choice[k]]]))
-        w <- vapply(path,function(r)r$evaluation$overlap,numeric(1))
-        cs <- vapply(path,function(r)r$consonance,numeric(1));cs[!is.finite(cs)] <- 0
-        list(index=k,evaluation=list(harmony=sum(vapply(path,function(r)r$evaluation$harmony,numeric(1))),overlap=sum(w)),
-          changed_sources=sum(vapply(path,function(r)r$changed_sources,numeric(1))),
-          movement=sum(vapply(path,function(r)r$movement,numeric(1))),
-          consonance=if(sum(w)>0)weighted.mean(cs,w) else 0,
+        score <- next_totals[,k]
+        list(index=k,evaluation=list(harmony=score[1],overlap=score[2]),
+          changed_sources=score[3],movement=score[4],
+          consonance=if(score[2]>0) score[5]/score[2] else 0,
           boundary_movement=boundary[parent[k]]+sum(abs(last_pitch[[parent[k]]]-next_first[[choice[k]]])))
       })
       best <- head(kaanoni_rank(scores,options$ranking),options$max_results)
       keep <- vapply(best,function(x)x$index,integer(1))
       paths <- lapply(keep,function(k)c(paths[[parent[k]]],list(pools[[i]][[choice[k]]])))
+      totals <- next_totals[,keep,drop=FALSE]
       boundary <- vapply(best,function(x)x$boundary_movement,numeric(1))
       last_pitch <- next_last[choice[keep]]
     }

@@ -6,6 +6,7 @@
 __pycache__/
 *.pyc
 kaanoni-asetukset.json
+.kaanoni-chordchain-settings.rds
 output/
 examples/*.rds
 examples/*.txt

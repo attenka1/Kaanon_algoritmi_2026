@@ -1,12 +1,13 @@
 library(shiny)
 source('R/kaanoni.R')
 source('R/settings.R')
-ui <- function(request) {
+source('R/chord_chain.R')
+app_title <- 'Kaanoniketju 1.0'
+kaanoni_ui <- function() {
   saved <- kaanoni_load_settings()
-  fluidPage(
-  titlePanel('Kaanonit ja kontrapunktit'),
   sidebarLayout(sidebarPanel(
     fileInput('file','MIDI tai MusicXML',accept=c('.mid','.midi','.xml','.musicxml','.mxl')),
+    actionButton('run','Muodosta ratkaisut',class='btn-primary'),
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
     checkboxInput('phrase_chain','Säkeet peräkkäisinä kaksiäänisinä kaanoneina',saved$phrase_chain),
     conditionalPanel('input.phrase_chain',
@@ -59,8 +60,7 @@ ui <- function(request) {
         'Suosi pitkää kaikkien äänten yhteissointia'='overlap'),selected=saved$ranking),
     helpText('Kaikissa järjestyksissä vähemmän harmoniavirheitä on ensin. Painotus ratkaisee sen jälkeen. Valitse painotus ennen hakua.'),
     checkboxInput('stop_after_results','Pysäytä, kun enimmäismäärä ratkaisuja on löytynyt',saved$stop_after_results),
-    helpText('Asetukset tallentuvat automaattisesti ja palautuvat seuraavalla käynnistyskerralla.'),
-    actionButton('run','Muodosta ratkaisut',class='btn-primary')
+    helpText('Asetukset tallentuvat automaattisesti ja palautuvat seuraavalla käynnistyskerralla.')
   ),mainPanel(
     p('Aika-arvot mitataan neljasosina. MIDI-sävelkorkeus 60 = keski-C. Alkuperäinen syöte säilyy ennallaan.'),
     h4('Syöte'),verbatimTextOutput('input_summary'),
@@ -68,8 +68,16 @@ ui <- function(request) {
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
     selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
+    tags$button(id='canon_play',type='button',class='btn btn-primary',disabled=NA,'Soita ratkaisu'),
+    tags$button(id='canon_stop',type='button',class='btn btn-default',disabled=NA,'Pysäytä'),
+    tags$span(id='canon_play_status',role='status'),
+    tags$div(hidden=NA,textOutput('canon_play_data')),
     tableOutput('settings'),tableOutput('changes'),tableOutput('errors_table'),
     plotOutput('piano',height='350px'),
+    selectInput('chord_chain_rhythm','ChordChainin rytmitarkkuus',
+      c('1/16 – perusaika-arvot'='sixteenth','1/8 – väljempi rytmi'='eighth',
+        'Alkuperäinen ajoitus'='original')),
+    actionButton('open_chord_chain','Siirry ChordChainiin'),
     h4('Vienti: parhaat ratkaisut hyvyysjärjestyksessä'),
     numericInput('export_best','Vie enintään näin monta parasta ratkaisua',saved$export_best,min=1,step=1),
     textOutput('export_summary'),
@@ -88,8 +96,15 @@ ui <- function(request) {
     textOutput('saved_xml_path'),
     p('Korjaushaku on heuristinen. Aikarajaan päättyminen ei tarkoita, ettei ratkaisua olisi olemassa. MusicXML-vienti käyttää kromaattisesti valittuja sävelnimiä; alkuperäisiä enharmonisia kirjoitusasuja ei vielä säilytetä.')
   ))
-)
 }
+ui <- function(request) {
+  key <- kaanoni_chord_chain_key(request$QUERY_STRING)
+  if(!is.null(key)) return(kaanoni_chord_chain_ui(key))
+  fluidPage(tags$script(src='canon-playback.js'),titlePanel(app_title),tabsetPanel(id='workflow',
+    tabPanel('1. Kaanoni',value='canon',kaanoni_ui()),
+    tabPanel('2. ChordChain',value='chord_chain',uiOutput('chord_chain_frame'))))
+}
+
 server <- function(input,output,session) {
   # Odota koko lomaketta ennen ensimmaista tallennusta. Tyhja forms/factors on sallittu.
   setting_ids <- names(kaanoni_setting_defaults())
@@ -170,6 +185,26 @@ server <- function(input,output,session) {
         index==floor(index) && index>=1 && index<=length(r$results))
     r$results[[as.integer(index)]]
   })
+  source <- withReactiveDomain(NULL,reactiveVal(NULL))
+  key <- kaanoni_register_chord_chain(session,source)
+  output$chord_chain_frame <- renderUI({
+    tags$iframe(src=paste0('?chord_chain=',key),title='ChordChain 2.61',
+      style='display:block;width:100%;height:calc(100vh - 135px);min-height:480px;border:0')
+  })
+  observeEvent(input$open_chord_chain,updateTabsetPanel(session,'workflow',selected='chord_chain'))
+
+  observe({
+    r <- if(isTruthy(input$run)) result() else NULL
+    if(!length(r$results)) {
+      source(NULL)
+      return()
+    }
+    index <- match(input$selected,as.character(seq_along(r$results)),nomatch=1L)
+    if(!length(index)) index <- 1L
+    source(kaanoni_chord_chain_source(r$results[[index]],index,
+      c(input$out_num,as.integer(input$out_den)),input$tempo,input$chord_chain_rhythm))
+  })
+
   output$status <- renderPrint({
     r <- result(); print(r)
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')
@@ -193,6 +228,16 @@ server <- function(input,output,session) {
   output$settings <- renderTable(selected()$settings)
   output$changes <- renderTable(selected()$changes)
   output$errors_table <- renderTable(selected()$evaluation$errors)
+  output$canon_play_data <- renderText({
+    if(identical(input$workflow,'chord_chain')) return('null')
+    solution <- tryCatch(selected(),shiny.silent.error=function(e) NULL)
+    if(is.null(solution)) return('null')
+    tempo <- input$tempo
+    if(length(tempo)!=1L || !is.finite(tempo) || tempo<=0) tempo <- 60
+    jsonlite::toJSON(list(notes=solution$notes[,c('onset','duration','pitch','voice')],
+      tempo=tempo,index=input$selected,search=input$run),auto_unbox=TRUE,digits=NA)
+  })
+  outputOptions(output,'canon_play_data',suspendWhenHidden=FALSE)
   output$piano <- renderPlot({
     n <- selected()$notes
     plot(range(c(n$onset,n$onset+n$duration)),range(n$pitch)+c(-2,2),type='n',xlab='Neljäsosia',ylab='MIDI-sävelkorkeus')
@@ -242,4 +287,9 @@ server <- function(input,output,session) {
   })
 
 }
-shinyApp(ui,server)
+app_server <- function(input,output,session) {
+  key <- kaanoni_chord_chain_key(isolate(session$clientData$url_search))
+  if(is.null(key)) server(input,output,session)
+  else kaanoni_chord_chain_server(key,input,output,session,app_title)
+}
+shinyApp(ui,app_server)

@@ -42,6 +42,15 @@ for(sets in list(NULL,c(kaanoni_pc_key(c(60,64)),kaanoni_pc_key(60)))) {
   expected <- brute(t2,o); actual <- kaanoni_generate(t2,o)
   stopifnot(actual$status=='exhaustive',identical(sort(vapply(actual$results,function(x) hash(x$notes),character(1))),expected))
 }
+# Pair sweep agrees with the general sweep on touching notes and when
+# overlapping notes within one voice require the fallback.
+for(d in c(0.5,1.25)) {
+  pair <- list(onset=c(0,.5,1,.25,.75,1.25),duration=rep(d,6),
+    pitch=c(67L,69L,71L,60L,62L,64L),voice=rep(2:3,each=3))
+  o <- kaanoni_options(voices=3,allow_weak_steps=TRUE)
+  stopifnot(identical(.evaluate(pair,o,pair_only=TRUE),
+    .evaluate(pair,o,pair_only=TRUE,left_count=3L)))
+}
 # Aikakarsinta ja nopean haun erillinen lopetustila.
 o <- kaanoni_options(voices=3,delays=c(1,2,20),transpositions=c(0,12),
   forbid_parallels=FALSE,stop_after_results=TRUE,max_results=1,seconds=3)
@@ -49,7 +58,8 @@ r <- kaanoni_generate(t,o)
 stopifnot(r$status=='result_limit',r$found_total==1)
 o$stop_after_results <- FALSE
 r <- kaanoni_generate(t,o)
-stopifnot(r$stats$temporal_rejects>0)
+stopifnot(r$stats$temporal_rejects>0,r$stats$timing_cache_hits>0,
+          r$stats$timing_exact_checks<r$stats$expanded)
 # Kaikki lahtoteemat saavat oman hakuvuoron ennen ensimmaisen loppuun tutkimista.
 base <- t[[1]]
 many <- lapply(1:5,function(i) {x<-base;x$name<-paste0('T',i);x$notes$source<-paste0(x$name,':',1:4);x})
