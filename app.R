@@ -45,6 +45,11 @@ kaanoni_ui <- function() {
         helpText('Epäiskuilla sallitaan dissonanssi, jos jompikumpi ääni liikkuu säveleen ja siitä pois 1–2 puolisävelaskelta samaan suuntaan ilman taukoja. Rinnakkaisliikkeiden kielto säilyy erillisenä.'))),
     checkboxInput('parallels','Kiellä rinnakkaiset kvintit ja oktaavit',saved$parallels),
     checkboxInput('crossing','Kiellä äänten risteäminen (1 = ylin)',saved$crossing),
+    checkboxInput('forbid_same_motion','Kiellä sama intervalliliike eri äänissä',saved$forbid_same_motion),
+    conditionalPanel('input.forbid_same_motion',
+      helpText('Vertaa koko teemavariantin suunnattuja sävelaskelia riippumatta transpositiosta, rytmikertoimesta ja aloitusajasta.')),
+    conditionalPanel("!input.phrase_chain && input.mode == 'counterpoint'",
+      checkboxInput('distinct_themes','Vaadi jokaiselle äänelle eri teemajakso',saved$distinct_themes)),
     numericInput('leap','Suurin melodinen hyppy (puolisävelaskelia)',saved$leap,min=0),
     conditionalPanel('!input.phrase_chain',
       numericInput('errors','Sallittuja harmoniavirheitä (joukkoluokkatilassa per ankkuripari)',saved$errors,min=0,step=1),
@@ -84,6 +89,7 @@ kaanoni_ui <- function() {
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
     selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
+    numericInput('playback_tempo','Esikuuntelun tempo (neljäsosaa/min)',saved$playback_tempo,min=10,max=300,step=1),
     selectInput('canon_gm_program','Toiston General MIDI -soitin',
       c('Jouset'='48','Hitaat jouset'='49','Viulu'='40','Sello'='42',
         'Piano'='0','Huilu'='73','Klarinetti'='71','Kuoro'='52'),
@@ -189,6 +195,9 @@ server <- function(input,output,session) {
         'Anna nelikon yhteissointivirheille ei-negatiivinen kokonaisluku.'))
     }
     t <- kaanoni_themes(loaded(),if(isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
+    distinct <- !isTRUE(input$phrase_chain) && identical(input$mode,'counterpoint') && isTRUE(input$distinct_themes)
+    if(distinct) validate(need(length(t)>=as.integer(input$voices),
+      sprintf('Eri teemoja tarvitaan vähintään %s. Nykyisellä jaolla niitä on %d.',input$voices,length(t))))
     o <- kaanoni_options(voices=if(isTRUE(input$phrase_chain)) 2L else as.integer(input$voices),mode=if(isTRUE(input$phrase_chain)) 'canon' else input$mode,forms=input$forms,
       factors=as.numeric(input$factors),delays=seq(input$delay_min,input$delay_max,by=input$delay_step),
       transpositions=parse_numbers(input$transpositions),ranges=rep(list(c(input$low,input$high)),if(isTRUE(input$phrase_chain)) 2L else as.integer(input$voices)),
@@ -202,6 +211,7 @@ server <- function(input,output,session) {
       seconds=input$seconds,max_candidates=input$candidates,max_results=input$results,
       stop_after_results=isTRUE(input$stop_after_results),
       survey_pairs_first=isTRUE(input$survey_pairs_first),
+      forbid_same_motion=isTRUE(input$forbid_same_motion),distinct_themes=distinct,
       ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
       onset_classes=onset$classes,onset_catalog=onset$catalog,
       onset_strong_only=isTRUE(input$onset_strong_only),
@@ -312,8 +322,8 @@ server <- function(input,output,session) {
     if(identical(input$workflow,'chord_chain')) return('null')
     solution <- tryCatch(selected(),shiny.silent.error=function(e) NULL)
     if(is.null(solution)) return('null')
-    tempo <- input$tempo
-    if(length(tempo)!=1L || !is.finite(tempo) || tempo<=0) tempo <- 60
+    tempo <- input$playback_tempo
+    if(length(tempo)!=1L || !is.finite(tempo) || tempo<10 || tempo>300) tempo <- 60
     jsonlite::toJSON(list(notes=solution$notes[,c('onset','duration','pitch','voice')],
       tempo=tempo,index=input$selected,search=input$run),auto_unbox=TRUE,digits=NA)
   })

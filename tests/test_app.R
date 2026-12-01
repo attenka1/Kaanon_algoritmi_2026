@@ -16,6 +16,8 @@ shiny::testServer(server, {
   session$setInputs(selected='1')
   stopifnot(selected()$evaluation$valid)
   session$setInputs(gap=1,out_num=4,out_den='4',tempo=60)
+  session$setInputs(playback_tempo=96)
+  stopifnot(jsonlite::fromJSON(output$canon_play_data)$tempo==96,input$tempo==60)
   # Aja oikea latauskasittelija: vastauksen on oltava XML:aa, ei HTML-sivu.
   downloaded <- output$xml
   stopifnot(file.exists(downloaded),basename(downloaded)=='kaanoni.musicxml')

@@ -101,3 +101,22 @@ for(melody in list(c(59,61),c(61,59))) {
   passing$duration[passing$voice==2L] <- 1
   stopifnot(kaanoni_evaluate(passing,o)$valid)
 }
+
+# Equal signed interval sequences conflict even with different pitches and rhythm.
+motion_theme <- kaanoni_themes(kaanoni_input(kaanoni_notes(0:2,rep(1,3),c(60,64,67))))
+o <- kaanoni_options(forms='I',factors=.5,delays=1,transpositions=7,
+  forbid_parallels=FALSE,max_harmony_errors=100,seconds=3,forbid_same_motion=TRUE)
+a <- kaanoni_generate(motion_theme,o)
+stopifnot(a$diagnostics$counts['same_motion']==1L,length(a$results)==1L,
+          a$results[[1L]]$settings$form[2L]=='I')
+o$repair <- TRUE
+equal_motion <- kaanoni_notes(c(0:2,1.5+(0:2)/2),c(rep(1,3),rep(.5,3)),
+  c(60,64,67,67,71,74),rep(1:2,each=3))
+stopifnot(any(kaanoni_evaluate(equal_motion,o)$errors$type=='same_motion'))
+
+four_themes <- kaanoni_themes(kaanoni_input(kaanoni_notes(c(0,4,8,12),rep(1,4),c(60,64,67,69))),bars=1)
+o <- kaanoni_options(voices=4,mode='counterpoint',delays=0,transpositions=c(0,4),
+  forbid_parallels=FALSE,max_harmony_errors=100,seconds=3,distinct_themes=TRUE)
+a <- kaanoni_generate(four_themes,o)
+stopifnot(a$status=='exhaustive',length(a$results)>0L,a$diagnostics$counts['same_theme']>0L,
+  all(vapply(a$results,function(r) length(unique(r$settings$theme))==4L,logical(1))))

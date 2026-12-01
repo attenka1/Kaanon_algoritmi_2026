@@ -91,9 +91,14 @@ kaanoni_options <- function(voices=2L, mode='canon', forms='O', factors=1,
     metric_mode=c('auto','manual'), meter=NULL, stop_after_results=FALSE,
     ranking=c('balanced','consonance','overlap'), parallel_gap_tolerance=0.125,
     rotate_pairs=TRUE, anchor_pairs=TRUE, onset_classes=NULL,
-    onset_catalog=NULL, max_onset_errors=0L, onset_strong_only=FALSE, survey_pairs_first=FALSE) {
+    onset_catalog=NULL, max_onset_errors=0L, onset_strong_only=FALSE, survey_pairs_first=FALSE,
+    forbid_same_motion=FALSE, distinct_themes=FALSE) {
   if(!voices %in% 2:4 || length(voices)!=1) stop('Aanimaara on 2–4.')
   mode <- match.arg(mode,c('canon','counterpoint')); repair_mode <- match.arg(repair_mode,c('strict','free'))
+  if(!all(vapply(list(forbid_same_motion,distinct_themes),function(flag)
+    is.logical(flag) && length(flag)==1L && !is.na(flag),logical(1))))
+    stop('Virheellinen teemojen erotteluasetus.')
+  if(distinct_themes && mode!='counterpoint') stop('Eri teemajaksot voi vaatia vain kontrapunktihaussa.')
   if(!is.logical(allow_weak_steps) || length(allow_weak_steps)!=1 || is.na(allow_weak_steps) ||
      length(strong_beat_period)!=1 || !is.finite(strong_beat_period) || strong_beat_period<=0)
     stop('Tarkista epaiskujen asteikkoliikkeen asetukset.')
@@ -210,6 +215,11 @@ kaanoni_pc_key <- function(p) {
   d[1]%%12==0 && all(d==d[1])
 }
 
+.same_interval_motion <- function(a,b) {
+  length(a)>1L && length(a)==length(b) &&
+    identical(as.integer(diff(a)),as.integer(diff(b)))
+}
+
 kaanoni_evaluate <- function(n, o) .evaluate(n,o)
 
 .empty_errors <- data.frame(type=character(),start=numeric(),end=numeric(),
@@ -255,6 +265,9 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   }
   if(length(ordered)>1L) for(pair in combn(seq_along(ordered),2,simplify=FALSE)) {
     a <- ordered[[pair[1]]]; b <- ordered[[pair[2]]]
+    if(!pair_only && isTRUE(o$forbid_same_motion) && .same_interval_motion(pitch[a],pitch[b]))
+      add('same_motion',min(on[c(a,b)]),max(en[c(a,b)]),c(voice[a[1]],voice[b[1]]),
+        sort(c(a,b)),'Sama suunnattu intervallijono')
     if(.octave_match(on,duration,pitch,a,b)) add('doubling',min(on[a]),max(en[a]),
       c(voice[a[1]],voice[b[1]]),sort(c(a,b)),'Sama teema samanaikaisesti unisonossa tai oktaavissa')
   }
@@ -690,7 +703,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   anchors_indexed <- anchors_pruned <- anchor_hits <- 0L
   variant_hits <- pair_hits <- temporal_rejects <- 0L
   timing_hits <- timing_checks <- 0L
-  reason_names <- c('doubling','range','overlap','parallel','crossing','leap','harmony_limit','sonority','set','cluster_3_1','chromatic_step','other')
+  reason_names <- c('same_motion','same_theme','doubling','range','overlap','parallel','crossing','leap','harmony_limit','sonority','set','cluster_3_1','chromatic_step','other')
   rejected <- array(0L,dim=c(length(themes),o$voices,length(reason_names)),
     dimnames=list(vapply(themes,function(t)t$name,character(1)),seq_len(o$voices),reason_names))
   examples <- list()
@@ -943,6 +956,10 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           search_voice <- voice
           if(voice==2L) pair_tested <- pair_tested+1L
         }
+        if(isTRUE(o$distinct_themes) && grid$t[id] %in% c(root,grid$t[frame$ids[-1L]])) {
+          reject('same_theme',id,voice)
+          next
+        }
         known <- NULL
         if(anchor_pairs) {
           if(is.null(frame$anchor_rows)) {
@@ -971,6 +988,11 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           }
         }
         x <- get_variant(id,voice)
+        if(isTRUE(o$forbid_same_motion) && any(vapply(frame$parts,function(part)
+          .same_interval_motion(x$pitch,part$pitch),logical(1)))) {
+          reject('same_motion',id,voice)
+          next
+        }
         duplicate <- any(vapply(frame$parts,.same_octave_voice,logical(1),b=x))
         if(duplicate) {reject('doubling',id,voice);next}
         if(!o$repair && any(x$pitch<o$ranges[[voice]][1] | x$pitch>o$ranges[[voice]][2])) {reject('range',id,voice);next}
@@ -1291,7 +1313,8 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
       if(termination!='complete') 'search_limit' else 'phrase_search_complete',phrase_count=length(themes),phrase_bars=bars,same_transposition=same_transposition),class='kaanoni_result')
 }
 
-.kaanoni_rejection_labels <- c(doubling='Unisono- tai oktaavikaksinnus',range='Aanialan ylitys',
+.kaanoni_rejection_labels <- c(same_motion='Sama intervalliliike',same_theme='Sama lähtöteema',
+    doubling='Unisono- tai oktaavikaksinnus',range='Aanialan ylitys',
     overlap='Liian lyhyt yhteissointi',parallel='Rinnakkaiset kvintit tai oktaavit',
     crossing='Aanten risteaminen',leap='Liian suuri melodinen hyppy',
     harmony_limit='Harmoniavirherajan ylitys',sonority='Liian vahan yhteissointeja',

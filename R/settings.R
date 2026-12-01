@@ -7,7 +7,8 @@ kaanoni_setting_defaults <- function() list(
   onset_harmony=TRUE,onset_classes='c(1,4:6,19,24:26,64:67)',onset_errors=0,onset_strong_only=FALSE,
   repair_mode='strict',shift=2,changes=4,nodes=500,seconds=240,
   candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,
-  survey_pairs_first=FALSE,out_num=4,out_den='4',tempo=60,gap=1)
+  survey_pairs_first=FALSE,forbid_same_motion=FALSE,distinct_themes=FALSE,
+  out_num=4,out_den='4',tempo=60,playback_tempo=60,gap=1)
 
 kaanoni_settings_path <- function() getOption('kaanoni.settings_file',
   file.path(.kaanoni_root,'kaanoni-asetukset.json'))
@@ -18,8 +19,8 @@ kaanoni_clean_settings <- function(values,previous=kaanoni_setting_defaults()) {
     out_den=c('2','4','8','16'))
   numeric_min <- c(phrase_bars=1,phrase_errors=0,bars=1,delay_min=0,delay_max=0,delay_step=0.00001,low=0,high=0,
     overlap=0,min_sonorities=0,strong_beat_period=0.00001,leap=0,errors=0,onset_errors=0,shift=1,changes=1,nodes=1,seconds=1,
-    candidates=1,results=1,export_best=1,out_num=1,tempo=10,gap=0)
-  numeric_max <- c(low=127,high=127,seconds=600,tempo=300)
+    candidates=1,results=1,export_best=1,out_num=1,tempo=10,playback_tempo=10,gap=0)
+  numeric_max <- c(low=127,high=127,seconds=600,tempo=300,playback_tempo=300)
   for(id in intersect(names(previous),names(values))) {
     v <- values[[id]]
     if(id %in% c('forms','factors')) {
