@@ -114,10 +114,14 @@ kaanoni_fast_voice_leading <- function(engine) {
   smooth
 }
 
-kaanoni_load_chord_chain <- function() {
-  path <- Sys.getenv('KAANONI_CHORDCHAIN_FILE', unset=paste0(
+kaanoni_chord_chain_path <- function() {
+  Sys.getenv('KAANONI_CHORDCHAIN_FILE', unset=paste0(
     '/Users/attetenkanen_1/Documents/VibeCoding/ChordChain_repo/',
     'chord_chain_shiny_v261.R'))
+}
+
+kaanoni_load_chord_chain <- function() {
+  path <- kaanoni_chord_chain_path()
   if(!file.exists(path)) stop('ChordChain-tiedostoa ei löytynyt. Aseta KAANONI_CHORDCHAIN_FILE osoittamaan tiedostoon.')
   path <- normalizePath(path)
   old <- Sys.getenv(c('CHORDCHAIN_APP_DIR','VIBECODING_NO_SHINYAPP'),unset=NA_character_)
@@ -391,7 +395,7 @@ kaanoni_chord_chain_server <- function(key,input,output,session,title) {
     output$kaanoni_combined_download <- renderUI({
       if(ready()) downloadButton('kaanoni_combined_midi','Lataa kaanoni ja ChordChain (MIDI)')
     })
-    output$kaanoni_combined_midi <- downloadHandler(filename=function() 'kaanoniketju-1.0.mid',
+    output$kaanoni_combined_midi <- downloadHandler(filename=function() paste0(sub(' ','-',tolower(title),fixed=TRUE),'.mid'),
       contentType='audio/midi',content=function(file) {
         req(ready())
         selected <- source()
@@ -418,4 +422,49 @@ kaanoni_chord_chain_server <- function(key,input,output,session,title) {
   }
   adapted <- kaanoni_attach_chord_chain(engine$server,bridge)
   adapted(input,output,session)
+}
+
+# Use the same ID order and A/B classification as ChordChain.
+kaanoni_onset_theory <- local({
+  cached_path <- NULL
+  cached <- NULL
+  function() {
+    root <- dirname(normalizePath(kaanoni_chord_chain_path(),mustWork=FALSE))
+    if(!identical(root,cached_path)) {
+      core <- file.path(root,'R','music_theory_core.R')
+      if(!file.exists(core)) stop('ChordChainin joukkoluokkataulukkoa ei löydy.')
+      theory <- new.env(parent=baseenv())
+      theory$.app_dir <- root
+      source(core,local=theory)
+      lookup <- rep(NA_character_,4096L)
+      for(size in 1:4) for(pcs in combn(0:11,size,simplify=FALSE)) {
+        id <- theory$fnid(pcs)
+        if(length(id)) lookup[1L+sum(bitwShiftL(1L,pcs))] <- theory$Fortes[id]
+      }
+      cached <<- list(fortes=theory$Fortes,lookup=lookup)
+      cached_path <<- root
+    }
+    cached
+  }
+})
+
+kaanoni_onset_class_ids <- function(text,fortes) {
+  text <- sub('^[cC]\\s*\\((.*)\\)$','\\1',trimws(text),perl=TRUE)
+  text <- gsub('\\s*:\\s*',':',text,perl=TRUE)
+  tokens <- strsplit(trimws(text),'[,[:space:]]+')[[1L]]
+  tokens <- tokens[nzchar(tokens)]
+  if(!length(tokens)) stop('Anna vähintään yksi sallittu ID tai Forte-tunnus.')
+  tokens <- toupper(gsub('^["\x27]|["\x27]$','',tokens))
+  ids <- lapply(tokens,function(token) {
+    if(grepl('^[0-9]+(:[0-9]+)?$',token)) {
+      ends <- as.numeric(strsplit(token,':',fixed=TRUE)[[1L]])
+      if(all(is.finite(ends) & ends>=1 & ends<=length(fortes)))
+        return(seq.int(ends[1L],tail(ends,1L)))
+    } else {
+      id <- match(token,toupper(fortes))
+      if(!is.na(id)) return(id)
+    }
+    stop('Tuntematon joukkoluokka: ',token)
+  })
+  unique(unlist(ids,use.names=FALSE))
 }

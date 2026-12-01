@@ -24,7 +24,7 @@ cat('Asteikon hakujarjestyksen regressiotestit OK\n')
 
 # Rotating pairs must visit the same search space, including after a checkpoint.
 four <- kaanoni_options(voices=4,mode='counterpoint',delays=0:2,transpositions=c(0,4,7,9),
-  forbid_parallels=FALSE,max_harmony_errors=100,seconds=15,max_results=10000)
+  forbid_parallels=FALSE,max_harmony_errors=100,seconds=15,max_results=10000,anchor_pairs=FALSE)
 full <- kaanoni_generate(t,four)
 legacy <- kaanoni_generate(t,modifyList(four,list(rotate_pairs=FALSE)))
 keys <- function(x) sort(vapply(x$results,function(r) .solution_key(r$notes),character(1)))
@@ -36,3 +36,21 @@ stopifnot(partial$diagnostics$termination=='candidate_limit',!is.null(checkpoint
 resumed <- .generate(t,four,progress=NULL,checkpoint=checkpoint)
 stopifnot(resumed$status=='exhaustive',identical(keys(resumed),keys(full)))
 cat('Parien vuorottelu ja jatkaminen vastaavat syvyyshakua\n')
+
+# The anchor index may reject earlier, but must preserve every valid result.
+# Different ranges and crossing rules exercise the ordered voice-role keys.
+for(ranges in list(four$ranges,list(c(57,78),c(51,74),c(48,72),c(49,71)))) {
+  reference <- modifyList(four,list(ranges=ranges,forbid_crossing=TRUE,
+    max_harmony_errors=3,allow_weak_steps=TRUE))
+  regular <- kaanoni_generate(t,reference)
+  anchored <- kaanoni_generate(t,modifyList(reference,list(anchor_pairs=TRUE)))
+  stopifnot(regular$status=='exhaustive',anchored$status=='exhaustive',
+    anchored$stats$anchor_indexed>0L,anchored$stats$anchor_cache_hits>0L,
+    identical(keys(regular),keys(anchored)))
+}
+anchor_options <- modifyList(four,list(anchor_pairs=TRUE))
+partial <- .generate(t,modifyList(anchor_options,list(max_candidates=21L)),progress=NULL,keep_checkpoint=TRUE)
+resumed <- .generate(t,anchor_options,progress=NULL,checkpoint=attr(partial,'checkpoint'))
+stopifnot(partial$diagnostics$termination=='candidate_limit',resumed$status=='exhaustive',
+  resumed$stats$anchor_cache_hits>0L,identical(keys(resumed),keys(full)))
+cat('Ankkurihaun tulokset ja jatkaminen vastaavat tavallista hakua\n')

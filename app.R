@@ -2,7 +2,7 @@ library(shiny)
 source('R/kaanoni.R')
 source('R/settings.R')
 source('R/chord_chain.R')
-app_title <- 'Kaanoniketju 1.0'
+app_title <- 'Kaanoniketju 1.0B'
 kaanoni_ui <- function() {
   saved <- kaanoni_load_settings()
   sidebarLayout(sidebarPanel(
@@ -37,14 +37,25 @@ kaanoni_ui <- function() {
         c('Intervalliparit'='intervals','Kaikkien äänten soinnut'='chords'),selected=saved$sonority_mode)),
     helpText('Kaksiäänisessä lasketaan soivat nuottiparit. Useammassa äänessä voit laskea kaikki intervalliparit tai kaikkien äänten soinnut. Uusi nuotti muodostaa uuden yhteissoinnin myös pidetyn sävelen kanssa. 0 poistaa lukumäärärajan.'),
     checkboxInput('allow_weak_steps','Salli epäiskujen intervallit asteikkoliikkeessä',saved$allow_weak_steps),
-    conditionalPanel('input.allow_weak_steps',
+    conditionalPanel("input.allow_weak_steps || (!input.phrase_chain && input.voices == '4' && input.onset_harmony && input.onset_strong_only)",
       selectInput('metric_mode','Epäiskujen määritys',c('Automaattisesti syötteen tahtilajista'='auto','Oma vahvojen iskujen väli'='manual'),selected=saved$metric_mode),
       conditionalPanel("input.metric_mode == 'manual'",numericInput('strong_beat_period','Vahvojen iskujen väli (neljäsosia)',saved$strong_beat_period,min=0.125,step=0.5)),
-      helpText('Automaattisesti: 4/4-tahtilajissa iskut 2 ja 4, 3/4- ja 3/8-tahtilajissa iskut 2 ja 3 ovat epäiskuja. Oma väli 2 vastaa 4/4-tahdin vahvoja iskuja 1 ja 3. Epäiskuilla sallitaan dissonanssi, jos jompikumpi ääni liikkuu säveleen ja siitä pois 1–2 puolisävelaskelta samaan suuntaan ilman taukoja. Rinnakkaisliikkeiden kielto säilyy erillisenä.')),
+      helpText('Automaattisesti: 4/4-tahtilajissa vahvat iskut ovat 1 ja 3. 3/4- ja 3/8-tahtilajissa vahva isku on 1.'),
+      conditionalPanel('input.allow_weak_steps',
+        helpText('Epäiskuilla sallitaan dissonanssi, jos jompikumpi ääni liikkuu säveleen ja siitä pois 1–2 puolisävelaskelta samaan suuntaan ilman taukoja. Rinnakkaisliikkeiden kielto säilyy erillisenä.'))),
     checkboxInput('parallels','Kiellä rinnakkaiset kvintit ja oktaavit',saved$parallels),
     checkboxInput('crossing','Kiellä äänten risteäminen (1 = ylin)',saved$crossing),
     numericInput('leap','Suurin melodinen hyppy (puolisävelaskelia)',saved$leap,min=0),
-    conditionalPanel('!input.phrase_chain',numericInput('errors','Sallittuja harmoniavirheitä',saved$errors,min=0)),
+    conditionalPanel('!input.phrase_chain',
+      numericInput('errors','Sallittuja harmoniavirheitä (joukkoluokkatilassa per ankkuripari)',saved$errors,min=0,step=1),
+      conditionalPanel("input.voices == '4'",
+        checkboxInput('onset_harmony','Tarkista nelikon alukkeiden joukkoluokat',saved$onset_harmony),
+        conditionalPanel('input.onset_harmony',
+          textInput('onset_classes','Sallitut joukkoluokat (ID:t tai Forte-tunnukset)',saved$onset_classes),
+          textOutput('onset_class_preview'),
+          numericInput('onset_errors','Sallittuja yhteissointivirheitä nelikossa',saved$onset_errors,min=0,step=1),
+          checkboxInput('onset_strong_only','Tarkista nelikon joukkoluokat vain vahvoilla iskuilla',saved$onset_strong_only),
+          helpText('Vain samalla hetkellä alkavat nuotit muodostavat tarkistettavan joukon. Yhdestä kielletystä joukosta tulee yksi virhe.')))),
     checkboxInput('repair','Korjaa sävelkorkeuksia',saved$repair),
     conditionalPanel('input.repair',
       selectInput('repair_mode','Korjaustapa',c('Yhteinen lähdeteema: tiukka kaanon'='strict','Äänet erikseen: vapaa kontrapunkti'='free'),selected=saved$repair_mode),
@@ -68,6 +79,10 @@ kaanoni_ui <- function() {
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
     selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
+    selectInput('canon_gm_program','Toiston General MIDI -soitin',
+      c('Jouset'='48','Hitaat jouset'='49','Viulu'='40','Sello'='42',
+        'Piano'='0','Huilu'='73','Klarinetti'='71','Kuoro'='52'),
+      selected='48'),
     tags$button(id='canon_play',type='button',class='btn btn-primary',disabled=NA,'Soita ratkaisu'),
     tags$button(id='canon_stop',type='button',class='btn btn-default',disabled=NA,'Pysäytä'),
     tags$span(id='canon_play_status',role='status'),
@@ -100,7 +115,8 @@ kaanoni_ui <- function() {
 ui <- function(request) {
   key <- kaanoni_chord_chain_key(request$QUERY_STRING)
   if(!is.null(key)) return(kaanoni_chord_chain_ui(key))
-  fluidPage(tags$script(src='canon-playback.js'),titlePanel(app_title),tabsetPanel(id='workflow',
+  fluidPage(tags$script(src='canon-gm/spessasynth/chordchain-soundfont.min.js'),
+    tags$script(src='canon-playback.js'),titlePanel(app_title),tabsetPanel(id='workflow',
     tabPanel('1. Kaanoni',value='canon',kaanoni_ui()),
     tabPanel('2. ChordChain',value='chord_chain',uiOutput('chord_chain_frame'))))
 }
@@ -140,9 +156,33 @@ server <- function(input,output,session) {
     cat('Tahtilajit:',paste(unique(paste(a$measures$numerator,a$measures$denominator,sep='/')),collapse=', '),'\n')
     cat('Jaksojen pituudet:',paste(vapply(t,function(x)x$span,numeric(1)),collapse=', '),'neljasosaa\n')
   })
+  onset_selection <- reactive({
+    tryCatch({
+      theory <- kaanoni_onset_theory()
+      ids <- kaanoni_onset_class_ids(input$onset_classes,theory$fortes)
+      classes <- theory$fortes[ids]
+      if(any(!classes %in% theory$lookup))
+        stop('Nelikon alukkeissa voi olla enintään neljän sävelluokan joukkoja.')
+      list(ids=ids,classes=classes,catalog=theory$lookup)
+    },error=identity)
+  })
+  output$onset_class_preview <- renderText({
+    req(isTRUE(input$onset_harmony),identical(input$voices,'4'),!isTRUE(input$phrase_chain))
+    choice <- onset_selection()
+    if(inherits(choice,'error')) return(conditionMessage(choice))
+    paste(paste(choice$ids,choice$classes,sep=' → '),collapse=' · ')
+  })
   result <- eventReactive(input$run,{
     validate(need(input$delay_step>0 && input$delay_max>=input$delay_min,'Tarkista viiveiden rajat ja askel.'),
              need(length(input$factors)>0,'Valitse rytmikerroin.'))
+    onset <- NULL
+    if(isTRUE(input$onset_harmony) && identical(input$voices,'4') && !isTRUE(input$phrase_chain)) {
+      onset <- onset_selection()
+      if(inherits(onset,'error')) validate(need(FALSE,conditionMessage(onset)))
+      limit <- input$onset_errors
+      validate(need(length(limit)==1L && is.finite(limit) && limit>=0 && limit==floor(limit),
+        'Anna nelikon yhteissointivirheille ei-negatiivinen kokonaisluku.'))
+    }
     t <- kaanoni_themes(loaded(),if(isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
     o <- kaanoni_options(voices=if(isTRUE(input$phrase_chain)) 2L else as.integer(input$voices),mode=if(isTRUE(input$phrase_chain)) 'canon' else input$mode,forms=input$forms,
       factors=as.numeric(input$factors),delays=seq(input$delay_min,input$delay_max,by=input$delay_step),
@@ -156,20 +196,28 @@ server <- function(input,output,session) {
       max_shift=input$shift,max_changes=input$changes,repair_nodes=input$nodes,
       seconds=input$seconds,max_candidates=input$candidates,max_results=input$results,
       stop_after_results=isTRUE(input$stop_after_results),
-      ranking=if(is.null(input$ranking)) 'balanced' else input$ranking)
+      ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
+      onset_classes=onset$classes,onset_catalog=onset$catalog,
+      onset_strong_only=isTRUE(input$onset_strong_only),
+      max_onset_errors=if(is.null(onset)) 0L else limit)
     r <- withProgress(message='Haku käynnistyy',value=0,{
       progress_callback <- function(p) {
         stages <- c(phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekaanonien haku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
           repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
-        detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d · ehdokkaita %d · ratkaisuja %d',
-          p$elapsed,p$seconds,p$theme,p$themes,p$tested,p$found)
+        detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d',p$elapsed,p$seconds,p$theme,p$themes)
+        message <- unname(stages[p$stage])
+        if(isTRUE(p$track_pairs)) {
+          detail <- paste0(detail,sprintf(' · pareja testattu %d · hyväksytty %d',p$pair_tested,p$pair_accepted))
+          if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
+        }
+        detail <- paste0(detail,sprintf(' · kokonaisia ehdokkaita %d · ratkaisuja %d',p$tested,p$found))
         if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
           reason <- kaanoni_rejection_summary(p$rejection_counts,1L)
           if(nzchar(reason)) detail <- paste0(detail,' · yleisin hylkäys tässä teemassa: ',reason)
         }
         if(p$stage=='repair') detail <- paste0(detail,' · korjaushaussa ',p$repair_attempted,'/',p$repair_candidates)
         setProgress(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
-          message=unname(stages[p$stage]),detail=detail)
+          message=message,detail=detail)
       }
       if(isTRUE(input$phrase_chain)) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
         same_transposition=!identical(input$phrase_same_interval,FALSE)) else
@@ -309,4 +357,7 @@ app_server <- function(input,output,session) {
   if(is.null(key)) server(input,output,session)
   else kaanoni_chord_chain_server(key,input,output,session,app_title)
 }
-shinyApp(ui,app_server)
+shinyApp(ui,app_server,onStart=function() {
+  assets <- file.path(dirname(kaanoni_chord_chain_path()),'www')
+  if(dir.exists(assets)) addResourcePath('canon-gm',assets)
+})

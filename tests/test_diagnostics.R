@@ -32,3 +32,43 @@ o <- kaanoni_options(delays=1,transpositions=4,allowed_sets=kaanoni_pc_key(60))
 a <- kaanoni_generate(kaanoni_themes(flat),o)
 stopifnot(a$diagnostics$counts['set']==1L,a$diagnostics$counts['harmony_limit']==0L,
           a$diagnostics$examples$reason[1]=='set')
+
+# The fourth voice is judged by onset classes, while each of the three
+# partners must pass the fixed anchor's own pair budget.
+catalog <- rep(NA_character_,4096L)
+catalog[c(2L,1L+sum(bitwShiftL(1L,c(4L,7L,9L))),
+          1L+sum(bitwShiftL(1L,c(0L,4L,7L,9L))))] <- c('1-1','triad','tetrad')
+solo <- kaanoni_themes(kaanoni_input(kaanoni_notes(0,2,60)))
+o <- kaanoni_options(voices=4,mode='counterpoint',delays=0,transpositions=c(0,4,7,9),
+  forbid_parallels=FALSE,max_harmony_errors=0,seconds=3)
+stopifnot(length(kaanoni_generate(solo,o)$results)==0)
+o$onset_classes <- 'tetrad'
+o$onset_catalog <- catalog
+a <- kaanoni_generate(solo,o)
+stopifnot(a$status=='exhaustive',length(a$results)==1L,a$results[[1L]]$evaluation$harmony==0)
+o$onset_classes <- '1-1'
+a <- kaanoni_generate(solo,o)
+stopifnot(length(a$results)==0L,a$diagnostics$counts['set']>0L)
+o$max_onset_errors <- 1L
+a <- kaanoni_generate(solo,o)
+stopifnot(length(a$results)==1L,a$results[[1L]]$evaluation$harmony==1L,
+          a$results[[1L]]$evaluation$errors$type=='onset_set')
+held_root <- kaanoni_notes(c(0,1,1,1),c(2,1,1,1),c(60,64,67,69),1:4)
+o$onset_classes <- c('1-1','triad')
+o$max_onset_errors <- 0L
+stopifnot(kaanoni_evaluate(held_root,o)$valid)
+o$onset_classes <- c('1-1','tetrad')
+e <- kaanoni_evaluate(held_root,o)
+stopifnot(!e$valid,e$harmony==1L,e$errors$start==1,
+          grepl('triad',e$errors$detail,fixed=TRUE))
+
+# Only the first and third quarter-note beats are checked in 4/4.
+metrical <- kaanoni_notes(0:3,rep(4,4),c(60,64,67,69),1:4)
+o$onset_classes <- 'tetrad'
+o$meter <- data.frame(start=0,length=4,numerator=4,denominator=4)
+stopifnot(identical(kaanoni_evaluate(metrical,o)$errors$start,as.numeric(0:3)))
+o$onset_strong_only <- TRUE
+stopifnot(identical(kaanoni_evaluate(metrical,o)$errors$start,c(0,2)))
+o$metric_mode <- 'manual'
+o$strong_beat_period <- 3
+stopifnot(identical(kaanoni_evaluate(metrical,o)$errors$start,c(0,3)))
