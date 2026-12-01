@@ -21,3 +21,18 @@ if(!first$evaluation$valid && first$status=='repair_limit') {
  stopifnot(next_part$nodes==first$nodes+1)
 }
 cat('Asteikon hakujarjestyksen regressiotestit OK\n')
+
+# Rotating pairs must visit the same search space, including after a checkpoint.
+four <- kaanoni_options(voices=4,mode='counterpoint',delays=0:2,transpositions=c(0,4,7,9),
+  forbid_parallels=FALSE,max_harmony_errors=100,seconds=15,max_results=10000)
+full <- kaanoni_generate(t,four)
+legacy <- kaanoni_generate(t,modifyList(four,list(rotate_pairs=FALSE)))
+keys <- function(x) sort(vapply(x$results,function(r) .solution_key(r$notes),character(1)))
+stopifnot(full$status=='exhaustive',legacy$status=='exhaustive',full$stats$pair_resumed>0L,
+  identical(keys(full),keys(legacy)),identical(full$diagnostics$by_voice,legacy$diagnostics$by_voice))
+partial <- .generate(t,modifyList(four,list(max_candidates=21L)),progress=NULL,keep_checkpoint=TRUE)
+checkpoint <- attr(partial,'checkpoint')
+stopifnot(partial$diagnostics$termination=='candidate_limit',!is.null(checkpoint))
+resumed <- .generate(t,four,progress=NULL,checkpoint=checkpoint)
+stopifnot(resumed$status=='exhaustive',identical(keys(resumed),keys(full)))
+cat('Parien vuorottelu ja jatkaminen vastaavat syvyyshakua\n')

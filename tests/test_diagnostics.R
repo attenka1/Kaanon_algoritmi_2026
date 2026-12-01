@@ -5,6 +5,9 @@ a <- run(delays=0,transpositions=0)
 stopifnot(a$diagnostics$counts['doubling']>0)
 a <- run(delays=0,transpositions=7)
 stopifnot(a$diagnostics$counts['parallel']>0,
+  a$diagnostics$by_voice['2','parallel']==a$diagnostics$counts['parallel'],
+  identical(colSums(a$diagnostics$by_voice),a$diagnostics$counts),
+  any(nzchar(a$diagnostics$examples$voices)),
   any(grepl('Rinnakkaiset',kaanoni_debug(a),fixed=TRUE)))
 a <- run(delays=0,transpositions=1,forbid_parallels=FALSE)
 stopifnot(a$diagnostics$counts['harmony_limit']>0)

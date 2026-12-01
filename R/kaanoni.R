@@ -89,13 +89,15 @@ kaanoni_options <- function(voices=2L, mode='canon', forms='O', factors=1,
     dissonances=FALSE, min_sonorities=0L, sonority_mode=c('intervals','chords'),
     allow_weak_steps=FALSE, strong_beat_period=2,
     metric_mode=c('auto','manual'), meter=NULL, stop_after_results=FALSE,
-    ranking=c('balanced','consonance','overlap'), parallel_gap_tolerance=0.125) {
+    ranking=c('balanced','consonance','overlap'), parallel_gap_tolerance=0.125,
+    rotate_pairs=TRUE) {
   if(!voices %in% 2:4 || length(voices)!=1) stop('Aanimaara on 2–4.')
   mode <- match.arg(mode,c('canon','counterpoint')); repair_mode <- match.arg(repair_mode,c('strict','free'))
   if(!is.logical(allow_weak_steps) || length(allow_weak_steps)!=1 || is.na(allow_weak_steps) ||
      length(strong_beat_period)!=1 || !is.finite(strong_beat_period) || strong_beat_period<=0)
     stop('Tarkista epaiskujen asteikkoliikkeen asetukset.')
   if(!is.logical(stop_after_results) || length(stop_after_results)!=1 || is.na(stop_after_results)) stop('Virheellinen pysaytysasetus.')
+  if(!is.logical(rotate_pairs) || length(rotate_pairs)!=1 || is.na(rotate_pairs)) stop('Virheellinen parien vuorotteluasetus.')
   if(length(parallel_gap_tolerance)!=1 || !is.finite(parallel_gap_tolerance) || parallel_gap_tolerance<0)
     stop('Rinnakkaisliikkeiden katkotoleranssin on oltava ei-negatiivinen.')
   ranking <- match.arg(ranking)
@@ -517,7 +519,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
       budget_fraction=min(1,(now-started)/o$seconds),
       theme=current_theme,themes=length(themes),expanded=expanded,
       tested=tested,candidate_limit=o$max_candidates,found=if(stage=='done') found_total else length(results),
-      repair_attempted=repair_attempted,repair_candidates=length(pending)))
+      repair_attempted=repair_attempted,repair_candidates=length(pending),
+      rejection_counts=if(current_theme>0L) colSums(rejected[current_theme,,]) else numeric()))
     invisible(NULL)
   }
   if(!is.null(checkpoint)) {
@@ -561,18 +564,22 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   variant_hits <- pair_hits <- temporal_rejects <- 0L
   timing_hits <- timing_checks <- 0L
   reason_names <- c('doubling','range','overlap','parallel','crossing','leap','harmony_limit','sonority','set','other')
-  rejected <- matrix(0L,nrow=length(themes),ncol=length(reason_names),dimnames=list(vapply(themes,function(t)t$name,character(1)),reason_names))
-  examples <- list(); example_counts <- setNames(integer(length(reason_names)),reason_names)
-  reject <- function(reason,id,voice,error=NULL) {
+  rejected <- array(0L,dim=c(length(themes),o$voices,length(reason_names)),
+    dimnames=list(vapply(themes,function(t)t$name,character(1)),seq_len(o$voices),reason_names))
+  examples <- list()
+  example_counts <- matrix(0L,nrow=o$voices,ncol=length(reason_names),
+    dimnames=list(NULL,reason_names))
+  reject <- function(reason,id,voice,error=NULL,detail=NULL) {
     if(!reason %in% reason_names) reason <- 'other'
-    rejected[current_theme,reason] <<- rejected[current_theme,reason]+1L
-    if(example_counts[reason]>=2L) return(invisible(NULL))
+    rejected[current_theme,voice,reason] <<- rejected[current_theme,voice,reason]+1L
+    if(example_counts[voice,reason]>=2L) return(invisible(NULL))
     g <- grid[id,]
     examples[[length(examples)+1L]] <<- data.frame(theme=themes[[current_theme]]$name,
       reason=reason,voice=voice,form=g$f,factor=g$a,delay=g$d,transposition=g$p,
       time=if(is.null(error) || !nrow(error)) NA_real_ else error$start[1],
-      detail=if(is.null(error) || !nrow(error)) '' else error$detail[1])
-    example_counts[reason] <<- example_counts[reason]+1L
+      voices=if(is.null(error) || !nrow(error)) '' else error$voices[1],
+      detail=if(!is.null(detail)) detail else if(is.null(error) || !nrow(error)) '' else error$detail[1])
+    example_counts[voice,reason] <<- example_counts[voice,reason]+1L
     invisible(NULL)
   }
   roots_visited <- integer()
@@ -632,12 +639,47 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     bucket[[key]] <- value
     value
   }
-  # Jokaisen teeman DFS-pino ja seuraavan muunnoksen indeksi sailyvat hakuvuorojen valilla.
+  rotate_pairs <- !identical(o$rotate_pairs,FALSE) && o$voices==4L &&
+    o$mode=='counterpoint' && !o$repair
+  pair_quantum <- 64L
+  pair_queue_limit <- 32L
+  pair_accepted <- pair_resumed <- 0L
+  pair_task <- function(stack,turns) {
+    pair <- stack[[1L]]
+    list(stack=stack,turns=turns,harmony=pair$harmony,overlap=sum(pair$off-pair$on))
+  }
+  schedule_pair <- function(state) {
+    if(length(state$stack)>1L) {
+      state$pair_queue[[length(state$pair_queue)+1L]] <-
+        pair_task(state$stack[-1L],state$pair_turns)
+      state$stack <- state$stack[1L]
+    }
+    queue <- state$pair_queue
+    ready <- length(queue)>0L && (state$discovery_steps>=pair_quantum ||
+      length(queue)>=pair_queue_limit || state$stack[[1L]]$next_id>length(state$choices))
+    if(ready) {
+      # Give each pair a turn before revisiting it. Prefer the stronger pairs
+      # among those with equally many previous turns.
+      at <- order(vapply(queue,`[[`,integer(1),'turns'),
+        vapply(queue,`[[`,numeric(1),'harmony'),
+        -vapply(queue,`[[`,numeric(1),'overlap'))[1L]
+      task <- queue[[at]]
+      state$pair_queue <- queue[-at]
+      state$stack <- c(state$stack,task$stack)
+      state$discovery_steps <- 0L
+      state$pair_steps <- 0L
+      state$pair_turns <- task$turns+1L
+      if(task$turns>0L) pair_resumed <<- pair_resumed+1L
+    }
+    state
+  }
+  # Each theme and paused pair retain their DFS stack and next variant index.
   roots <- if(!is.null(checkpoint)) checkpoint$roots else lapply(seq_along(themes),function(t) {
     n <- .variation(themes[[t]],voice=1)
     list(stack=list(list(parts=list(n),on=n$onset,off=n$onset+n$duration,ids=0L,next_id=1L,
       timing=new.env(hash=TRUE,parent=emptyenv()))),
-      choices=if(o$mode=='canon') which(grid$t==t) else seq_len(nrow(grid)))
+      choices=if(o$mode=='canon') which(grid$t==t) else seq_len(nrow(grid)),
+      pair_queue=list(),discovery_steps=0L,pair_steps=0L,pair_turns=0L)
   })
   build_settings <- function(root,ids) {
     g <- grid[ids,,drop=FALSE]
@@ -666,6 +708,11 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           emit_progress('scan',now=now)
         }
         depth <- length(roots[[root]]$stack)
+        if(rotate_pairs && ((depth==1L && length(roots[[root]]$pair_queue)) ||
+            (depth>1L && roots[[root]]$pair_steps>=pair_quantum))) {
+          roots[[root]] <- schedule_pair(roots[[root]])
+          depth <- length(roots[[root]]$stack)
+        }
         frame <- roots[[root]]$stack[[depth]]
         ids <- roots[[root]]$choices
         if(frame$next_id>length(ids)) {
@@ -675,6 +722,10 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         id <- ids[frame$next_id]
         roots[[root]]$stack[[depth]]$next_id <- frame$next_id+1L
         steps <- steps+1L; expanded <- expanded+1L
+        if(rotate_pairs) {
+          if(depth==1L) roots[[root]]$discovery_steps <- roots[[root]]$discovery_steps+1L
+          else roots[[root]]$pair_steps <- roots[[root]]$pair_steps+1L
+        }
         voice <- length(frame$ids)+1L
         x <- get_variant(id,voice)
         duplicate <- any(vapply(frame$parts,.same_octave_voice,logical(1),b=x))
@@ -695,7 +746,11 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           if(bad) {reject(if(e['hard']>0) attr(e,'reason') else 'harmony_limit',id,voice,attr(e,'example'));next}
           # Vanhojen aaniparien virheetkin kuluttavat yhteista virhebudjettia.
           total_harmony <- (if(is.null(frame$harmony)) 0 else frame$harmony)+harmony
-          if(total_harmony>o$max_harmony_errors) {reject('harmony_limit',id,voice);next}
+          if(total_harmony>o$max_harmony_errors) {
+            reject('harmony_limit',id,voice,detail=paste0(
+              'Ääniparien harmoniavirheitä yhteensä ',total_harmony,' / ',o$max_harmony_errors))
+            next
+          }
         } else total_harmony <- 0
         if(voice==o$voices) {
           tested <- tested+1L
@@ -724,9 +779,15 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
             reject(reason,id,voice,ev$errors[row,,drop=FALSE])
           }
         } else {
-          roots[[root]]$stack[[depth+1L]] <- list(parts=c(frame$parts,list(x)),on=playing$on,off=playing$off,
+          next_frame <- list(parts=c(frame$parts,list(x)),on=playing$on,off=playing$off,
             ids=c(frame$ids,id),next_id=1L,harmony=total_harmony,
             timing=new.env(hash=TRUE,parent=emptyenv()))
+          if(rotate_pairs && depth==1L) {
+            queue <- roots[[root]]$pair_queue
+            queue[[length(queue)+1L]] <- pair_task(list(next_frame),0L)
+            roots[[root]]$pair_queue <- queue
+            pair_accepted <- pair_accepted+1L
+          } else roots[[root]]$stack[[depth+1L]] <- next_frame
         }
       }
     }
@@ -772,15 +833,18 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     results <- head(kaanoni_rank(results,if(is.null(o$ranking)) 'balanced' else o$ranking),o$max_results)
   }
   emit_progress('done',TRUE)
+  by_theme <- apply(rejected,c(1L,3L),sum)
+  by_voice <- apply(rejected,c(2L,3L),sum)
   result <- structure(list(elapsed=unname(proc.time()[3]-started),results=results,tested=tested,found_total=found_total,unchanged_found=unchanged_found,repair_limited=repair_limited,
-    diagnostics=list(counts=colSums(rejected),by_theme=rejected,
+    diagnostics=list(counts=colSums(by_theme),by_theme=by_theme,by_voice=by_voice,
       examples=if(length(examples)) do.call(rbind,examples) else data.frame(),
       termination=if(stopped_results) 'result_limit' else if(!exhausted && tested>=o$max_candidates) 'candidate_limit' else
         if(!exhausted) 'scan_time_limit' else if(repair_limited>0) 'repair_limit' else 'complete',
       repair_pending=length(pending),repair_attempted=repair_attempted,repair_limited=repair_limited),
     stats=list(expanded=expanded,roots_visited=roots_visited,variant_cache_hits=variant_hits,
       pair_cache_hits=pair_hits,temporal_rejects=temporal_rejects,
-      timing_cache_hits=timing_hits,timing_exact_checks=timing_checks),
+      timing_cache_hits=timing_hits,timing_exact_checks=timing_checks,
+      pair_rotation=rotate_pairs,pair_accepted=pair_accepted,pair_resumed=pair_resumed),
     status=if(stopped_results) 'result_limit' else if(exhausted && !o$repair) 'exhaustive' else if(exhausted && repair_limited==0) 'geometry_exhausted_heuristic_repair' else 'search_limit',
     repair_attempted=repair_attempted,options=o),class='kaanoni_result')
   if(keep_checkpoint) attr(result,'checkpoint') <- next_checkpoint
@@ -963,6 +1027,7 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
     unchanged_found=sum(vapply(all,function(r)r$changed_sources==0,logical(1))),
     repair_attempted=repair_attempted,repair_limited=repair_limited,elapsed=unname(proc.time()[3]-started),
     diagnostics=list(counts=if(length(child_debug)) Reduce('+',lapply(child_debug,function(d)d$counts)) else numeric(),
+      by_voice=if(length(child_debug)) Reduce('+',lapply(child_debug,function(d)d$by_voice)) else NULL,
       phrase_attempts=attempts,
       children=child_debug,first_complete_elapsed=first_complete_elapsed,
       repair_pending=repair_pending,repair_attempted=repair_attempted,repair_limited=repair_limited,
@@ -971,12 +1036,21 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
       if(termination!='complete') 'search_limit' else 'phrase_search_complete',phrase_count=length(themes),phrase_bars=bars,same_transposition=same_transposition),class='kaanoni_result')
 }
 
-kaanoni_debug <- function(result) {
-  labels <- c(doubling='Unisono- tai oktaavikaksinnus',range='Aanialan ylitys',
+.kaanoni_rejection_labels <- c(doubling='Unisono- tai oktaavikaksinnus',range='Aanialan ylitys',
     overlap='Liian lyhyt yhteissointi',parallel='Rinnakkaiset kvintit tai oktaavit',
     crossing='Aanten risteaminen',leap='Liian suuri melodinen hyppy',
     harmony_limit='Harmoniavirherajan ylitys',sonority='Liian vahan yhteissointeja',
     set='Kielletty sointujoukko',other='Muu hylkays')
+
+kaanoni_rejection_summary <- function(counts,limit=3L) {
+  counts <- sort(counts[counts>0],decreasing=TRUE)
+  if(is.finite(limit)) counts <- head(counts,limit)
+  if(length(counts)) paste(unname(.kaanoni_rejection_labels[names(counts)]),counts,sep=': ',collapse=' · ')
+  else ''
+}
+
+kaanoni_debug <- function(result) {
+  labels <- .kaanoni_rejection_labels
   terms <- c(result_limit='Pyydetty ratkaisumaara tayttyi',candidate_limit='Ehdokasraja tayttyi',
     scan_time_limit='Muunnoshaun aikabudjetti tayttyi',repair_limit='Korjaushaku jai kesken',
     search_limit='Osa saehauista jai kesken',complete='Valittu haku valmistui')
@@ -993,6 +1067,17 @@ kaanoni_debug <- function(result) {
   if(length(d$counts)) {
     counts <- sort(d$counts[d$counts>0],decreasing=TRUE)
     lines <- c(lines,'',paste(unname(labels[names(counts)]),counts,sep=': '))
+  }
+  if(!is.null(d$by_voice)) {
+    voices <- which(rowSums(d$by_voice)>0)
+    if(length(voices)) lines <- c(lines,'','Hylkäykset lisättävän äänen mukaan:',
+      vapply(voices,function(v) paste0(v,'. ääni: ',kaanoni_rejection_summary(d$by_voice[v,],Inf)),character(1)))
+  }
+  if(!is.null(d$by_theme) && any(d$by_theme>0)) {
+    themes <- which(rowSums(d$by_theme)>0)
+    lines <- c(lines,'','Yleisimmät hylkäykset lähtöteemoittain:',
+      vapply(themes,function(i) paste0(rownames(d$by_theme)[i],': ',
+        kaanoni_rejection_summary(d$by_theme[i,])),character(1)))
   }
   if(!is.null(d$phrase_attempts)) {
     if(length(d$first_complete_elapsed)==1 && is.finite(d$first_complete_elapsed)) lines <- c(lines,paste('Ensimmainen kokonainen ketju:',round(d$first_complete_elapsed,2),'sekunnissa'))
@@ -1013,6 +1098,9 @@ kaanoni_debug <- function(result) {
       capture.output(print(d$examples,row.names=FALSE)))
   }
   if(!is.null(result$stats$roots_visited)) lines <- c(lines,'',paste('Kaydyt lahtoteemat:',paste(result$stats$roots_visited,collapse=', ')))
+  if(isTRUE(result$stats$pair_rotation)) lines <- c(lines,paste(
+    'Parien vuorottelu: hyväksyttyjä pareja',result$stats$pair_accepted,
+    '· jatkettuja hakuvuoroja',result$stats$pair_resumed))
   if(isTRUE(result$options$repair)) lines <- c(lines,paste('Korjausehdokkaita:',d$repair_pending,
     '; kasitelty:',d$repair_attempted,'; kesken:',d$repair_limited))
   if(result$status=='search_limit') lines <- c(lines,'Haku jai kesken: nolla ratkaisua ei tarkoita, ettei ratkaisuja olisi olemassa.')

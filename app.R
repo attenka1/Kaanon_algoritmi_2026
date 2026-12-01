@@ -163,6 +163,10 @@ server <- function(input,output,session) {
           repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
         detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d · ehdokkaita %d · ratkaisuja %d',
           p$elapsed,p$seconds,p$theme,p$themes,p$tested,p$found)
+        if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
+          reason <- kaanoni_rejection_summary(p$rejection_counts,1L)
+          if(nzchar(reason)) detail <- paste0(detail,' · yleisin hylkäys tässä teemassa: ',reason)
+        }
         if(p$stage=='repair') detail <- paste0(detail,' · korjaushaussa ',p$repair_attempted,'/',p$repair_candidates)
         setProgress(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
           message=unname(stages[p$stage]),detail=detail)
@@ -209,9 +213,22 @@ server <- function(input,output,session) {
     r <- result(); print(r)
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')
     if(length(r$results)==0) {
-      if(r$status=='search_limit')
-        cat('Haku jäi kesken aika- tai ehdokasrajan vuoksi. Ratkaisuja ei löytynyt tutkitusta osasta.\n')
-      else cat('Valituilla asetuksilla ei löytynyt ratkaisuja.\n')
+      if(r$status=='search_limit') {
+        reason <- switch(r$diagnostics$termination,
+          scan_time_limit='Haku jäi kesken, koska hakuaika loppui.',
+          candidate_limit='Haku jäi kesken, koska kokonaisten ehdokkaiden raja täyttyi.',
+          repair_limit='Korjaushaku jäi kesken.',
+          'Osa hausta jäi kesken.')
+        cat(reason,'Ratkaisuja ei löytynyt tutkitusta osasta.\n')
+      } else cat('Valituilla asetuksilla ei löytynyt ratkaisuja.\n')
+      if(r$tested==0 && is.null(r$diagnostics$phrase_attempts))
+        cat('Yksikään haara ei edennyt kokonaisen ehdokkaan lopputarkistukseen.\n')
+      reasons <- kaanoni_rejection_summary(r$diagnostics$counts)
+      if(nzchar(reasons)) cat('Yleisimmät hylkäyssyyt: ',reasons,'\n',sep='')
+      by_voice <- r$diagnostics$by_voice
+      if(!is.null(by_voice)) for(v in which(rowSums(by_voice)>0))
+        cat(v,'. ääntä lisättäessä: ',kaanoni_rejection_summary(by_voice[v,],2L),'\n',sep='')
+      if(nzchar(reasons)) cat('Avaa haun diagnostiikka nähdäksesi hylkäysesimerkkejä.\n')
     }
   })
   output$debug_info <- renderText(paste(kaanoni_debug(result()),collapse='\n'))
