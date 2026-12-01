@@ -6,7 +6,8 @@ kaanoni_setting_defaults <- function() list(
   min_sonorities=0,sonority_mode='intervals',allow_weak_steps=FALSE,strong_beat_period=2,metric_mode='auto',parallels=TRUE,crossing=FALSE,leap=12,errors=0,repair=FALSE,
   onset_harmony=TRUE,onset_classes='c(1,4:6,19,24:26,64:67)',onset_errors=0,onset_strong_only=FALSE,
   repair_mode='strict',shift=2,changes=4,nodes=500,seconds=240,
-  candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,out_num=4,out_den='4',tempo=60,gap=1)
+  candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,
+  survey_pairs_first=FALSE,out_num=4,out_den='4',tempo=60,gap=1)
 
 kaanoni_settings_path <- function() getOption('kaanoni.settings_file',
   file.path(.kaanoni_root,'kaanoni-asetukset.json'))

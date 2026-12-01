@@ -72,3 +72,32 @@ stopifnot(identical(kaanoni_evaluate(metrical,o)$errors$start,c(0,2)))
 o$metric_mode <- 'manual'
 o$strong_beat_period <- 3
 stopifnot(identical(kaanoni_evaluate(metrical,o)$errors$start,c(0,3)))
+
+# Held C and overlapping B/C-sharp form 3-1 even on a weak beat and
+# under a permissive onset budget. G does not hide the chromatic subset.
+o$metric_mode <- 'auto'
+o$max_onset_errors <- 20L
+o$min_overlap <- 0
+cluster <- kaanoni_notes(c(0,.5,1,0),c(4,1,.75,4),c(60,59,61,67),1:4)
+e <- kaanoni_evaluate(cluster,o)
+hit <- e$errors[e$errors$type=='cluster_3_1',]
+stopifnot(!e$valid,e$hard==1L,nrow(hit)==1L,hit$start==1,hit$end==1.5,
+          grepl('11,0,1',hit$detail,fixed=TRUE))
+cluster$duration[cluster$voice==2L] <- .5
+stopifnot(kaanoni_evaluate(cluster,o)$valid)
+legacy <- kaanoni_options(voices=4,mode='counterpoint',delays=0,
+  transpositions=c(-1,1,7),max_harmony_errors=100,forbid_parallels=FALSE,seconds=3)
+a <- kaanoni_generate(solo,legacy)
+stopifnot(a$tested>0L,length(a$results)==0L,a$diagnostics$counts['cluster_3_1']==a$tested)
+
+# The earlier endpoint has already stopped. The intervening pitch class
+# in another octave still blocks the whole-tone step in either direction.
+for(melody in list(c(59,61),c(61,59))) {
+  passing <- kaanoni_notes(c(0,1,0,0,0),c(1,1,2,2,2),
+    c(melody,72,67,76),c(1,1,2,3,4))
+  e <- kaanoni_evaluate(passing,o)
+  stopifnot(!e$valid,e$hard==1L,sum(e$errors$start==1 & e$errors$type=='chromatic_step')==1L,
+            !any(e$errors$type=='cluster_3_1'))
+  passing$duration[passing$voice==2L] <- 1
+  stopifnot(kaanoni_evaluate(passing,o)$valid)
+}

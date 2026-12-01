@@ -49,6 +49,7 @@ kaanoni_ui <- function() {
     conditionalPanel('!input.phrase_chain',
       numericInput('errors','Sallittuja harmoniavirheitä (joukkoluokkatilassa per ankkuripari)',saved$errors,min=0,step=1),
       conditionalPanel("input.voices == '4'",
+        helpText('3-1-sointi on kielletty myös epäiskuilla. Kokosävelaskelen välinen sävelluokka ei saa soida toisessa äänessä uuden sävelen alkaessa.'),
         checkboxInput('onset_harmony','Tarkista nelikon alukkeiden joukkoluokat',saved$onset_harmony),
         conditionalPanel('input.onset_harmony',
           textInput('onset_classes','Sallitut joukkoluokat (ID:t tai Forte-tunnukset)',saved$onset_classes),
@@ -71,6 +72,10 @@ kaanoni_ui <- function() {
         'Suosi pitkää kaikkien äänten yhteissointia'='overlap'),selected=saved$ranking),
     helpText('Kaikissa järjestyksissä vähemmän harmoniavirheitä on ensin. Painotus ratkaisee sen jälkeen. Valitse painotus ennen hakua.'),
     checkboxInput('stop_after_results','Pysäytä, kun enimmäismäärä ratkaisuja on löytynyt',saved$stop_after_results),
+    conditionalPanel("!input.phrase_chain && input.voices == '4' && !input.repair && (input.mode == 'counterpoint' || input.onset_harmony)",
+      checkboxInput('survey_pairs_first','Kartoita kaikki parit ennen jatkohakua',saved$survey_pairs_first),
+      conditionalPanel('input.survey_pairs_first',
+        helpText('Parikartoitus käydään loppuun ilman aikarajaa. Haun aikaraja alkaa vasta neljän äänen jatkohaussa.'))),
     helpText('Asetukset tallentuvat automaattisesti ja palautuvat seuraavalla käynnistyskerralla.')
   ),mainPanel(
     p('Aika-arvot mitataan neljasosina. MIDI-sävelkorkeus 60 = keski-C. Alkuperäinen syöte säilyy ennallaan.'),
@@ -196,6 +201,7 @@ server <- function(input,output,session) {
       max_shift=input$shift,max_changes=input$changes,repair_nodes=input$nodes,
       seconds=input$seconds,max_candidates=input$candidates,max_results=input$results,
       stop_after_results=isTRUE(input$stop_after_results),
+      survey_pairs_first=isTRUE(input$survey_pairs_first),
       ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
       onset_classes=onset$classes,onset_catalog=onset$catalog,
       onset_strong_only=isTRUE(input$onset_strong_only),
@@ -207,8 +213,17 @@ server <- function(input,output,session) {
         detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d',p$elapsed,p$seconds,p$theme,p$themes)
         message <- unname(stages[p$stage])
         if(isTRUE(p$track_pairs)) {
-          detail <- paste0(detail,sprintf(' · pareja testattu %d · hyväksytty %d',p$pair_tested,p$pair_accepted))
-          if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
+          if(isTRUE(p$surveying_pairs)) {
+            message <- 'Kaksiäänisten parien kartoitus'
+            detail <- sprintf('Kartoitusaika %.0f s · teema %d/%d · pareja testattu %d / %d · hyväksytty %d',
+              p$elapsed,p$theme,p$themes,p$pair_tested,p$pair_total,p$pair_accepted)
+          } else {
+            if(isTRUE(p$survey_seconds>0)) detail <- sprintf(
+              'Jatkohaun aika %.0f / %.0f s · teema %d/%d',
+              p$continuation_elapsed,p$seconds,p$theme,p$themes)
+            detail <- paste0(detail,sprintf(' · pareja testattu %d · hyväksytty %d',p$pair_tested,p$pair_accepted))
+            if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
+          }
         }
         detail <- paste0(detail,sprintf(' · kokonaisia ehdokkaita %d · ratkaisuja %d',p$tested,p$found))
         if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
