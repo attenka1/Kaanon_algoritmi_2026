@@ -57,5 +57,37 @@ shiny::testServer(server, {
 })
 cat('Shiny input and search OK\n')
 
+folder <- tempfile()
+dir.create(folder)
+melody <- file.path(folder,'chain-input.musicxml')
+write.csv(data.frame(onset=0:15,duration=1,pitch=rep(c(60,64,67,60),each=4),
+  voice=1,solution=1),file.path(folder,'notes.csv'),row.names=FALSE)
+write.csv(data.frame(onset=0,text='Ketjutesti'),file.path(folder,'labels.csv'),row.names=FALSE)
+writeLines('4 4 60',file.path(folder,'settings.txt'))
+.notation_run('write',melody,folder)
+shiny::testServer(server, {
+  session$setInputs(file=list(name='chain-input.musicxml',datapath=melody),
+    source_voices='1',single=FALSE,bars=1,mode='canon',voices='2',phrase_chain=TRUE,
+    counterpoint_chain=TRUE,chain_bank_size=500,chain_segments=3,chain_per_transition=6,distinct_themes=TRUE,
+    onset_harmony=FALSE,factors='1',delay_min=1,delay_max=3,delay_step=1,
+    transpositions='0',low=36,high=96,overlap=1,errors=0,parallels=FALSE,crossing=FALSE,
+    leap=12,repair=FALSE,repair_mode='strict',shift=2,changes=4,nodes=100,
+    seconds=10,candidates=1000,results=2,stop_after_results=TRUE)
+  session$setInputs(run=1)
+  bank <- result()
+  stopifnot(bank$options$voices==4L,bank$options$mode=='counterpoint',length(bank$results)>0L,
+    is.null(bank$chain),all(vapply(bank$results,function(r) setequal(r$notes$voice,1:4),logical(1))))
+  session$setInputs(build_chain=1,chain_direction='any')
+  r <- result()
+  stopifnot(r$status=='counterpoint_chain_complete',r$chain$longest==3L)
+  session$setInputs(selected='1')
+  stopifnot(selected()$segment_count==3L,grepl('Ketjuhaussa',output$status,fixed=TRUE))
+  session$setInputs(chain_direction='decreasing',build_chain=2)
+  stopifnot(result()$chain$showing_singles,result()$chain$direction=='decreasing')
+  session$setInputs(show_chain_bank=1)
+  stopifnot(identical(result()$results,bank$results))
+})
+unlink(folder,recursive=TRUE)
+
 unlink(test_settings_path)
 options(kaanoni.settings_file=old_settings_path)

@@ -52,6 +52,20 @@ Kriteerit ovat tärkeysjärjestyksessä: aiempi kriteeri ratkaisee ennen seuraav
 
 Ratkaisumäärään pysäyttävä nopea haku kannattaa jättää pois, kun halutaan vertailla laajempaa joukkoa. Parhaat tarkoittavat aina parhaimpia haussa löytyneiden joukosta, eivät todistetusti koko hakuavaruuden parhaita.
 
+## Neliääninen kontrapunktiketju
+
+Valitse sivupalkista **Neliääninen kontrapunktiketju**. Aseta **Ratkaisupankin enimmäiskoko** ja valitse **Muodosta ratkaisut**. Haku käyttää valittuja muotoja ja rytmikertoimia myös nelikon aloitusteemassa. Syötteen voi jakaa lyhyemmiksi teemoiksi poistamalla valinnan **Koko melodia yhtenä teemana**.
+
+Kun mukana on sekä `O / 1x` että muunnettuja aloituksia, haku varaa ensimmäiset 60 % muunnoshaun ajasta alkuperäisten aloitusten jatkamiseen. Sen jälkeen se suosii muunnettuja aloituksia, joihin löydetyt nelikot päättyvät. Viimeiset 10 % on auki kaikille aloituksille. Haku siirtyy seuraavaan vaiheeseen aiemmin, jos edellisen vaiheen aloitukset on käyty loppuun. Jokainen aloitus jatkaa siitä, mihin sen edellinen hakuvuoro jäi. Aika- ja ehdokasraja koskevat koko hakua.
+
+Valitse sen jälkeen tavoitepituus ja **Vapaa**, **Kasvava** tai **Vähenevä** sävelmäärä. **Ketjuta pankin ratkaisut** käyttää viimeksi luotua pankkia, joten voit kokeilla eri suuntia ilman uutta kontrapunktihakua. Kasvava ja vähenevä vaativat tiukan eron jokaisen kahden peräkkäisen nelikon välillä. Määrä on kunkin alkuperäisen nelikon nuottiesiintymien määrä ennen yhteisen teeman yhdistämistä. Tulostaulukko näyttää määrät järjestyksessä.
+
+Ketjutus pitää rajatun määrän vaihtoehtoja varianttien välisille siirtymille. Esimerkiksi nelikko, joka päättyy varianttiin `T3 / RI / 2x`, hakee jatkoa nelikoista, jotka alkavat juuri sillä muodolla ja rytmikertoimella. Tavoitepituuden jäädessä saavuttamatta sovellus näyttää pisimmät löydetyt ketjut tai yksittäiset nelikot. **Näytä ratkaisupankki** palauttaa alkuperäiset hakutulokset. Diagnostiikka näyttää varianttisiirtymien kattavuuden ja liitosyritysten määrän.
+
+Viimeisenä alkava teema jatkuu seuraavan jakson aloitusteemana samassa äänessä ja soi liitoksessa kerran. Teeman rytmin, kestojen ja sävelkorkeuksien on täsmättävä kohdistuksen jälkeen. Haku voi transponoida koko seuraavan jakson ja vaihtaa muiden äänten paikkoja. Se tarkistaa, että kukin ääni pysyy yksiäänisenä, ja arvioi sijoitetun jakson sekä koko ketjun valituilla säännöillä. Koko ketjun harmoniavirhebudjetti on jaksokohtainen budjetti kerrottuna jaksojen määrällä. Ketjun metristen tarkistusten lähtökohtana on ensimmäisen jakson metri. MIDI- ja MusicXML-viennissä jaksot merkitään niiden aloituksiin.
+
+R-rajapinnassa muodosta pankki kutsulla `kaanoni_generate(teemat, asetukset, opening_variants=TRUE)` ja ketjuta se esimerkiksi kutsulla `kaanoni_counterpoint_chain(teemat, asetukset, bank=pankki, segments=4, direction="increasing")`. Asetusten ja pankin pitää olla neljän äänen kontrapunktihakua varten. Jos pankkia ei anneta, funktio tekee myös nelikoiden haun.
+
 ## Nopeutettu haku
 
 Lähtöteemoja käsitellään vuorotellen noin 0,1 sekunnin / enintään 100 muunnoskokeilun erissä. Jokaisen teeman hakupino ja seuraava kokeiltava muunnos säilyvät vuorojen välillä. Kaikille teemoille annetaan vuoro, jos kokonaisaika tai ehdokasraja ei täyty jo ennen sitä.
@@ -180,6 +194,7 @@ Rscript tests/test_ranking.R
 Rscript tests/test_export_voices.R
 Rscript tests/test_octave_rule.R
 Rscript tests/test_phrase_chain.R
+Rscript tests/test_counterpoint_chain.R
 Rscript tests/test_parallel_gaps.R
 Rscript tests/test_diagnostics.R
 Rscript tests/test_phrase_coverage.R

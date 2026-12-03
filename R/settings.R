@@ -8,6 +8,8 @@ kaanoni_setting_defaults <- function() list(
   repair_mode='strict',shift=2,changes=4,nodes=500,seconds=240,
   candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,
   survey_pairs_first=FALSE,forbid_same_motion=FALSE,distinct_themes=FALSE,
+  counterpoint_chain=FALSE,chain_segments=4,chain_per_transition=24,
+  chain_bank_size=500,chain_direction='any',
   out_num=4,out_den='4',tempo=60,playback_tempo=60,gap=1)
 
 kaanoni_settings_path <- function() getOption('kaanoni.settings_file',
@@ -16,8 +18,9 @@ kaanoni_settings_path <- function() getOption('kaanoni.settings_file',
 kaanoni_clean_settings <- function(values,previous=kaanoni_setting_defaults()) {
   choices <- list(ranking=c('balanced','consonance','overlap'),metric_mode=c('auto','manual'),sonority_mode=c('intervals','chords'),mode=c('canon','counterpoint'),voices=as.character(2:4),
     forms=c('I','R','RI'),factors=c('0.5','1','2'),repair_mode=c('strict','free'),
-    out_den=c('2','4','8','16'))
-  numeric_min <- c(phrase_bars=1,phrase_errors=0,bars=1,delay_min=0,delay_max=0,delay_step=0.00001,low=0,high=0,
+    out_den=c('2','4','8','16'),chain_direction=c('any','increasing','decreasing'))
+  numeric_min <- c(phrase_bars=1,phrase_errors=0,chain_segments=2,chain_per_transition=1,chain_bank_size=1,
+    bars=1,delay_min=0,delay_max=0,delay_step=0.00001,low=0,high=0,
     overlap=0,min_sonorities=0,strong_beat_period=0.00001,leap=0,errors=0,onset_errors=0,shift=1,changes=1,nodes=1,seconds=1,
     candidates=1,results=1,export_best=1,out_num=1,tempo=10,playback_tempo=10,gap=0)
   numeric_max <- c(low=127,high=127,seconds=600,tempo=300,playback_tempo=300)

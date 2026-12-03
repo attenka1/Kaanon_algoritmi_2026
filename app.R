@@ -9,17 +9,30 @@ kaanoni_ui <- function() {
     fileInput('file','MIDI tai MusicXML',accept=c('.mid','.midi','.xml','.musicxml','.mxl')),
     actionButton('run','Muodosta ratkaisut',class='btn-primary'),
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
-    checkboxInput('phrase_chain','Säkeet peräkkäisinä kaksiäänisinä kaanoneina',saved$phrase_chain),
-    conditionalPanel('input.phrase_chain',
+    checkboxInput('counterpoint_chain','Neliääninen kontrapunktiketju',saved$counterpoint_chain),
+    conditionalPanel('input.counterpoint_chain',
+      numericInput('chain_bank_size','Ratkaisupankin enimmäiskoko',saved$chain_bank_size,min=1,step=1),
+      helpText('Muodosta ratkaisut kerää ensin neliäänisen ratkaisupankin.'),
+      numericInput('chain_segments','Jaksoja ketjussa',saved$chain_segments,min=2,step=1),
+      selectInput('chain_direction','Sävelmäärä nelikosta toiseen',
+        c('Vapaa'='any','Kasvava'='increasing','Vähenevä'='decreasing'),selected=saved$chain_direction),
+      numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
+        saved$chain_per_transition,min=1,step=1),
+      actionButton('build_chain','Ketjuta pankin ratkaisut'),
+      actionButton('show_chain_bank','Näytä ratkaisupankki')),
+    conditionalPanel('!input.counterpoint_chain',
+      checkboxInput('phrase_chain','Säkeet peräkkäisinä kaksiäänisinä kaanoneina',saved$phrase_chain)),
+    conditionalPanel('input.phrase_chain && !input.counterpoint_chain',
       numericInput('phrase_bars','Tahteja säejaksossa',saved$phrase_bars,min=1,step=1),
       checkboxInput('phrase_same_interval','Sama alkuintervalli kaikissa säkeissä',saved$phrase_same_interval),
       numericInput('phrase_errors','Sallittuja harmoniavirheitä kussakin säkeessä',saved$phrase_errors,min=0,step=1),
       helpText('Valitse yksi syötemelodia. Alkuintervalli voidaan pitää samana tai valita jokaiselle säkeelle erikseen transpositiolistasta. Sisääntuloviive ja muut sallitut muunnokset voivat vaihdella. Jos vastaääni jatkuu säejaksoa pidemmälle, seuraavan säkeen alku siirretään seuraavalle vapaalle tahtirajalle.')),
-    conditionalPanel('!input.phrase_chain',
+    conditionalPanel('!input.phrase_chain || input.counterpoint_chain',
     checkboxInput('single','Koko melodia yhtenä teemana',saved$single),
     conditionalPanel('!input.single',numericInput('bars','Tahteja teemajaksossa',saved$bars,min=1,step=1)),
+    conditionalPanel('!input.counterpoint_chain',
     selectInput('mode','Haku',c('Kaanon'='canon','Eri teemojen kontrapunkti'='counterpoint'),selected=saved$mode),
-    selectInput('voices','Äänimäärä',2:4,selected=saved$voices),
+    selectInput('voices','Äänimäärä',2:4,selected=saved$voices)),
     helpText('Äänimäärä tarkoittaa erillisiä teemoja: samanaikainen unisono- tai oktaavikaksinnus ei täytä lisä-äänen paikkaa.'),
     ),
     checkboxGroupInput('forms','Teemavariaatiot (O on aina mukana)',c('I','R','RI'),selected=saved$forms),
@@ -32,12 +45,12 @@ kaanoni_ui <- function() {
     numericInput('high','Äänialan yläraja (MIDI)',saved$high,min=0,max=127),
     numericInput('overlap','Kaikkien äänten vähimmäispäällekkäisyys (neljasosia)',saved$overlap,min=0),
     numericInput('min_sonorities','Yhteissointien vähimmäismäärä',saved$min_sonorities,min=0,step=1),
-    conditionalPanel('input.voices != 2',
+    conditionalPanel('input.counterpoint_chain || input.voices != 2',
       selectInput('sonority_mode','Yhteissointien laskutapa',
         c('Intervalliparit'='intervals','Kaikkien äänten soinnut'='chords'),selected=saved$sonority_mode)),
     helpText('Kaksiäänisessä lasketaan soivat nuottiparit. Useammassa äänessä voit laskea kaikki intervalliparit tai kaikkien äänten soinnut. Uusi nuotti muodostaa uuden yhteissoinnin myös pidetyn sävelen kanssa. 0 poistaa lukumäärärajan.'),
     checkboxInput('allow_weak_steps','Salli epäiskujen intervallit asteikkoliikkeessä',saved$allow_weak_steps),
-    conditionalPanel("input.allow_weak_steps || (!input.phrase_chain && input.voices == '4' && input.onset_harmony && input.onset_strong_only)",
+    conditionalPanel("input.allow_weak_steps || ((input.counterpoint_chain || (!input.phrase_chain && input.voices == '4')) && input.onset_harmony && input.onset_strong_only)",
       selectInput('metric_mode','Epäiskujen määritys',c('Automaattisesti syötteen tahtilajista'='auto','Oma vahvojen iskujen väli'='manual'),selected=saved$metric_mode),
       conditionalPanel("input.metric_mode == 'manual'",numericInput('strong_beat_period','Vahvojen iskujen väli (neljäsosia)',saved$strong_beat_period,min=0.125,step=0.5)),
       helpText('Automaattisesti: 4/4-tahtilajissa vahvat iskut ovat 1 ja 3. 3/4- ja 3/8-tahtilajissa vahva isku on 1.'),
@@ -48,12 +61,12 @@ kaanoni_ui <- function() {
     checkboxInput('forbid_same_motion','Kiellä sama teema yhtä aikaa eri korkeuksilta',saved$forbid_same_motion),
     conditionalPanel('input.forbid_same_motion',
       helpText('Kielto koskee teemavariantteja, joiden kaikkien nuottien alut ja kestot vastaavat toisiaan ja sävelkorkeudet eroavat samalla transpositiolla.')),
-    conditionalPanel("!input.phrase_chain && input.mode == 'counterpoint'",
+    conditionalPanel("input.counterpoint_chain || (!input.phrase_chain && input.mode == 'counterpoint')",
       checkboxInput('distinct_themes','Vaadi jokaiselle äänelle eri teemajakso',saved$distinct_themes)),
     numericInput('leap','Suurin melodinen hyppy (puolisävelaskelia)',saved$leap,min=0),
-    conditionalPanel('!input.phrase_chain',
+    conditionalPanel('!input.phrase_chain || input.counterpoint_chain',
       numericInput('errors','Sallittuja harmoniavirheitä (joukkoluokkatilassa per ankkuripari)',saved$errors,min=0,step=1),
-      conditionalPanel("input.voices == '4'",
+      conditionalPanel("input.counterpoint_chain || input.voices == '4'",
         helpText('3-1-sointi on kielletty myös epäiskuilla. Kokosävelaskelen välinen sävelluokka ei saa soida toisessa äänessä uuden sävelen alkaessa.'),
         checkboxInput('onset_harmony','Tarkista nelikon alukkeiden joukkoluokat',saved$onset_harmony),
         conditionalPanel('input.onset_harmony',
@@ -77,7 +90,7 @@ kaanoni_ui <- function() {
         'Suosi pitkää kaikkien äänten yhteissointia'='overlap'),selected=saved$ranking),
     helpText('Kaikissa järjestyksissä vähemmän harmoniavirheitä on ensin. Painotus ratkaisee sen jälkeen. Valitse painotus ennen hakua.'),
     checkboxInput('stop_after_results','Pysäytä, kun enimmäismäärä ratkaisuja on löytynyt',saved$stop_after_results),
-    conditionalPanel("!input.phrase_chain && input.voices == '4' && !input.repair && (input.mode == 'counterpoint' || input.onset_harmony)",
+    conditionalPanel("(input.counterpoint_chain || (!input.phrase_chain && input.voices == '4')) && !input.repair && (input.mode == 'counterpoint' || input.onset_harmony) && !input.counterpoint_chain",
       checkboxInput('survey_pairs_first','Kartoita kaikki parit ennen jatkohakua',saved$survey_pairs_first),
       conditionalPanel('input.survey_pairs_first',
         helpText('Parikartoitus käydään loppuun ilman aikarajaa. Haun aikaraja alkaa vasta neljän äänen jatkohaussa.'))),
@@ -162,7 +175,7 @@ server <- function(input,output,session) {
     kaanoni_read(p,vs)
   })
   output$input_summary <- renderPrint({
-    a <- loaded(); t <- kaanoni_themes(a,if(isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
+    a <- loaded(); t <- kaanoni_themes(a,if(!isTRUE(input$counterpoint_chain) && isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
     cat(nrow(a$notes),'nuottia;',length(t),'teemaa; aanet',paste(unique(a$notes$voice),collapse=', '),'\n')
     cat('Tahtilajit:',paste(unique(paste(a$measures$numerator,a$measures$denominator,sep='/')),collapse=', '),'\n')
     cat('Jaksojen pituudet:',paste(vapply(t,function(x)x$span,numeric(1)),collapse=', '),'neljasosaa\n')
@@ -178,31 +191,41 @@ server <- function(input,output,session) {
     },error=identity)
   })
   output$onset_class_preview <- renderText({
-    req(isTRUE(input$onset_harmony),identical(input$voices,'4'),!isTRUE(input$phrase_chain))
+    req(isTRUE(input$onset_harmony),isTRUE(input$counterpoint_chain) ||
+      (identical(input$voices,'4') && !isTRUE(input$phrase_chain)))
     choice <- onset_selection()
     if(inherits(choice,'error')) return(conditionMessage(choice))
     paste(paste(choice$ids,choice$classes,sep=' → '),collapse=' · ')
   })
-  result <- eventReactive(input$run,{
+  bank_result <- eventReactive(input$run,{
     validate(need(input$delay_step>0 && input$delay_max>=input$delay_min,'Tarkista viiveiden rajat ja askel.'),
              need(length(input$factors)>0,'Valitse rytmikerroin.'))
+    chain <- isTRUE(input$counterpoint_chain)
+    phrase <- !chain && isTRUE(input$phrase_chain)
+    voices <- if(chain) 4L else if(phrase) 2L else as.integer(input$voices)
+    mode <- if(chain) 'counterpoint' else if(phrase) 'canon' else input$mode
     onset <- NULL
-    if(isTRUE(input$onset_harmony) && identical(input$voices,'4') && !isTRUE(input$phrase_chain)) {
+    if(isTRUE(input$onset_harmony) && voices==4L) {
       onset <- onset_selection()
       if(inherits(onset,'error')) validate(need(FALSE,conditionMessage(onset)))
       limit <- input$onset_errors
       validate(need(length(limit)==1L && is.finite(limit) && limit>=0 && limit==floor(limit),
         'Anna nelikon yhteissointivirheille ei-negatiivinen kokonaisluku.'))
     }
-    t <- kaanoni_themes(loaded(),if(isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
-    distinct <- !isTRUE(input$phrase_chain) && identical(input$mode,'counterpoint') && isTRUE(input$distinct_themes)
-    if(distinct) validate(need(length(t)>=as.integer(input$voices),
-      sprintf('Eri teemoja tarvitaan vähintään %s. Nykyisellä jaolla niitä on %d.',input$voices,length(t))))
-    o <- kaanoni_options(voices=if(isTRUE(input$phrase_chain)) 2L else as.integer(input$voices),mode=if(isTRUE(input$phrase_chain)) 'canon' else input$mode,forms=input$forms,
+    t <- kaanoni_themes(loaded(),if(phrase) input$phrase_bars else if(input$single) NULL else input$bars)
+    if(chain) {
+      size <- input$chain_bank_size
+      validate(need(length(size)==1L && is.finite(size) && size>=1L && size==floor(size),
+        'Anna ratkaisupankin kooksi positiivinen kokonaisluku.'))
+    }
+    distinct <- mode=='counterpoint' && isTRUE(input$distinct_themes)
+    if(distinct) validate(need(length(t)>=voices,
+      sprintf('Eri teemoja tarvitaan vähintään %s. Nykyisellä jaolla niitä on %d.',voices,length(t))))
+    o <- kaanoni_options(voices=voices,mode=mode,forms=input$forms,
       factors=as.numeric(input$factors),delays=seq(input$delay_min,input$delay_max,by=input$delay_step),
-      transpositions=parse_numbers(input$transpositions),ranges=rep(list(c(input$low,input$high)),if(isTRUE(input$phrase_chain)) 2L else as.integer(input$voices)),
+      transpositions=parse_numbers(input$transpositions),ranges=rep(list(c(input$low,input$high)),voices),
       min_overlap=input$overlap,min_sonorities=if(is.null(input$min_sonorities)) 0 else input$min_sonorities,
-      sonority_mode=if(is.null(input$sonority_mode)) 'intervals' else input$sonority_mode,max_harmony_errors=if(isTRUE(input$phrase_chain)) input$phrase_errors else input$errors,forbid_parallels=input$parallels,
+      sonority_mode=if(is.null(input$sonority_mode)) 'intervals' else input$sonority_mode,max_harmony_errors=if(phrase) input$phrase_errors else input$errors,forbid_parallels=input$parallels,
       forbid_crossing=input$crossing,max_leap=input$leap,repair=input$repair,repair_mode=input$repair_mode,
       allow_weak_steps=isTRUE(input$allow_weak_steps),
       metric_mode=if(is.null(input$metric_mode)) 'auto' else input$metric_mode,
@@ -218,7 +241,8 @@ server <- function(input,output,session) {
       max_onset_errors=if(is.null(onset)) 0L else limit)
     r <- withProgress(message='Haku käynnistyy',value=0,{
       progress_callback <- function(p) {
-        stages <- c(phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekaanonien haku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
+        stages <- c(counterpoint_bank='Neliäänisten ratkaisujen keruu',counterpoint_join='Neliäänisten jaksojen liittäminen',
+          phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekaanonien haku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
           repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
         detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d',p$elapsed,p$seconds,p$theme,p$themes)
         message <- unname(stages[p$stage])
@@ -236,6 +260,13 @@ server <- function(input,output,session) {
           }
         }
         detail <- paste0(detail,sprintf(' · kokonaisia ehdokkaita %d · ratkaisuja %d',p$tested,p$found))
+        if(p$stage=='scan' && identical(p$opening_phase,'originals'))
+          message <- 'Nelikot alkuperäisillä aloituksilla'
+        if(p$stage=='scan' && identical(p$opening_phase,'continuations'))
+          message <- 'Nelikot löydettyjen lopetusvarianttien jatkoksi'
+        if(!is.null(p$transitions)) detail <- paste0(detail,sprintf(' · varianttisiirtymiä %d',p$transitions))
+        if(!is.null(p$chain_segments)) detail <- paste0(detail,sprintf(' · jaksoja %d · liitosyrityksiä %d',
+          p$chain_segments,p$joins))
         if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
           reason <- kaanoni_rejection_summary(p$rejection_counts,1L)
           if(nzchar(reason)) detail <- paste0(detail,' · yleisin hylkäys tässä teemassa: ',reason)
@@ -244,14 +275,62 @@ server <- function(input,output,session) {
         setProgress(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
           message=message,detail=detail)
       }
-      if(isTRUE(input$phrase_chain)) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
-        same_transposition=!identical(input$phrase_same_interval,FALSE)) else
-        kaanoni_generate(t,o,progress=progress_callback)
+      if(phrase) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
+        same_transposition=!identical(input$phrase_same_interval,FALSE))
+      else if(chain) {
+        bank_options <- o
+        bank_options$max_results <- size
+        bank_options$stop_after_results <- FALSE
+        bank_options$survey_pairs_first <- FALSE
+        bank <- kaanoni_generate(t,bank_options,progress=progress_callback,opening_variants=TRUE)
+        bank$chain_themes <- t
+        bank$chain_options <- o
+        bank
+      }
+      else kaanoni_generate(t,o,progress=progress_callback)
     })
+    r
+  })
+  chain_view <- reactiveVal(NULL)
+  observeEvent(input$show_chain_bank,chain_view(NULL))
+  observeEvent(input$build_chain,{
+    if(!isTruthy(input$run)) {
+      showNotification('Muodosta ensin neliääninen ratkaisupankki.',type='message')
+      return()
+    }
+    bank <- bank_result()
+    if(is.null(bank$chain_themes) || !length(bank$results)) {
+      showNotification('Muodosta ensin ratkaisupankki, jossa on neliäänisiä ratkaisuja.',type='message')
+      return()
+    }
+    limits <- c(input$chain_segments,input$chain_per_transition)
+    if(length(limits)!=2L || any(!is.finite(limits) | limits!=floor(limits)) ||
+       limits[1L]<2L || limits[2L]<1L) {
+      showNotification('Tarkista ketjun jaksojen ja säilytettävien ratkaisujen määrät.',type='error')
+      return()
+    }
+    o <- bank$chain_options
+    o$seconds <- input$seconds
+    o$max_results <- input$results
+    chain <- withProgress(message='Ratkaisupankin nelikoiden ketjutus',value=0,{
+      kaanoni_counterpoint_chain(bank$chain_themes,o,limits[1L],limits[2L],
+        bank=bank,direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction,
+        progress=function(p) setProgress(value=min(1,p$budget_fraction),
+          detail=sprintf('Jaksoja %d · liitosyrityksiä %d',p$chain_segments,p$joins)))
+    })
+    chain$chain_themes <- chain$chain_options <- NULL
+    chain_view(list(run=input$run,result=chain))
+  })
+  result <- reactive({
+    bank <- bank_result()
+    view <- chain_view()
+    if(!is.null(view) && identical(view$run,input$run)) view$result else bank
+  })
+  observeEvent(result(),{
+    r <- result()
     choices <- as.character(seq_along(r$results))
     updateSelectInput(session,'selected',choices=choices,
       selected=if(length(choices)>0) choices[1] else character())
-    r
   })
   selected <- reactive({
     r <- result()
@@ -283,7 +362,12 @@ server <- function(input,output,session) {
   })
 
   output$status <- renderPrint({
-    r <- result(); print(r)
+    r <- result()
+    if(!is.null(r$chain_themes) && length(r$results)) {
+      cat(sprintf('Ratkaisupankissa %d neliäänistä ratkaisua (%d löydetty, %d ehdokasta tarkastettu).\n',
+        length(r$results),r$found_total,r$tested))
+      cat('Valitse Ketjuta pankin ratkaisut.\n')
+    } else print(r)
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')
     if(length(r$results)==0) {
       if(r$status=='search_limit') {
@@ -293,7 +377,8 @@ server <- function(input,output,session) {
           repair_limit='Korjaushaku jäi kesken.',
           'Osa hausta jäi kesken.')
         cat(reason,'Ratkaisuja ei löytynyt tutkitusta osasta.\n')
-      } else cat('Valituilla asetuksilla ei löytynyt ratkaisuja.\n')
+      } else if(!is.null(r$chain)) cat('Ratkaisupankista ei löytynyt hyväksyttyä liitosta.\n')
+      else cat('Valituilla asetuksilla ei löytynyt ratkaisuja.\n')
       if(r$tested==0 && is.null(r$diagnostics$phrase_attempts))
         cat('Yksikään haara ei edennyt kokonaisen ehdokkaan lopputarkistukseen.\n')
       reasons <- kaanoni_rejection_summary(r$diagnostics$counts)
@@ -311,8 +396,11 @@ server <- function(input,output,session) {
   output$summary <- renderTable({
     r <- result(); if(!length(r$results)) return(NULL)
     do.call(rbind,lapply(seq_along(r$results),function(i) {
-      x <- r$results[[i]]; data.frame(Ratkaisu=i,Lahdesavelmuutokset=x$changed_sources,
+      x <- r$results[[i]]; row <- data.frame(Ratkaisu=i,Lahdesavelmuutokset=x$changed_sources,
       Nuottimuutokset=x$changed_occurrences,Virheet=x$evaluation$harmony,Yhteissointiaika=x$evaluation$overlap,Yhteissointeja=x$evaluation$sonority_count,Konsonanssi=round(x$consonance,3))
+      if(!is.null(x$segment_count)) row$Jaksoja <- x$segment_count
+      if(!is.null(x$segment_note_counts)) row$Sävelmäärät <- paste(x$segment_note_counts,collapse=' → ')
+      row
     }))
   })
   output$settings <- renderTable(selected()$settings)

@@ -659,10 +659,13 @@ kaanoni_rank <- function(results,ranking='balanced') {
   paste(sort(voice_keys), collapse='|')
 }
 
-kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
-  .generate(themes,options,progress)
+kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, opening_variants=FALSE)
+  .generate(themes,options,progress,opening_variants=opening_variants)
 
-.generate <- function(themes,options,progress,checkpoint=NULL,keep_checkpoint=FALSE) {
+.variant_label <- function(theme,form,factor) paste(theme,form,paste0(factor,'x'),sep=' / ')
+
+.generate <- function(themes,options,progress,checkpoint=NULL,keep_checkpoint=FALSE,collect=NULL,
+    opening_variants=FALSE) {
   o <- options; started <- proc.time()[3]
   survey_mode <- isTRUE(o$survey_pairs_first) && !identical(o$rotate_pairs,FALSE) &&
     o$voices==4L && !o$repair && (o$mode=='counterpoint' || !is.null(o$onset_classes))
@@ -684,7 +687,20 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   }
   forms <- unique(o$forms); factors <- unique(o$factors)
   delays <- unique(o$delays); transpositions <- unique(o$transpositions)
-  pair_total <- length(themes)*length(forms)*length(factors)*length(delays)*
+  varied_roots <- isTRUE(opening_variants) && o$mode=='counterpoint'
+  root_grid <- expand.grid(t=seq_along(themes),f=if(varied_roots) forms else 'O',
+    a=if(varied_roots) factors else 1,KEEP.OUT.ATTRS=FALSE,stringsAsFactors=FALSE)
+  theme_names <- vapply(themes,`[[`,character(1),'name')
+  root_names <- theme_names[root_grid$t]
+  if(varied_roots) root_names <- .variant_label(root_names,root_grid$f,root_grid$a)
+  seed_roots <- which(root_grid$f=='O' & root_grid$a==1)
+  focused_roots <- varied_roots && length(seed_roots)>0L && length(seed_roots)<nrow(root_grid) && !survey_mode
+  target_roots <- if(is.null(checkpoint$target_roots)) rep(FALSE,nrow(root_grid)) else checkpoint$target_roots
+  seed_until <- started+(scan_deadline-started)*0.60
+  focus_until <- started+(scan_deadline-started)*0.90
+  opening_phase <- 'all'
+  opening_phases <- character()
+  pair_total <- nrow(root_grid)*length(forms)*length(factors)*length(delays)*
     length(transpositions)*(if(o$mode=='counterpoint') length(themes) else 1L)
   search_voice <- 0L
   track_pairs <- o$voices==4L && (!o$repair || !is.null(o$onset_classes))
@@ -698,7 +714,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         min(1,(now-continuation_started)/o$seconds),
       continuation_elapsed=unname(now-continuation_started),
       surveying_pairs=surveying,pair_total=pair_total,survey_seconds=survey_seconds,
-      theme=current_theme,themes=length(themes),expanded=expanded,
+      theme=current_theme,themes=nrow(root_grid),expanded=expanded,opening_phase=opening_phase,
       tested=tested,candidate_limit=o$max_candidates,found=if(stage=='done') found_total else length(results),
       track_pairs=track_pairs,pair_tested=pair_tested,pair_accepted=pair_accepted,search_voice=search_voice,
       repair_attempted=repair_attempted,repair_candidates=length(pending),
@@ -711,17 +727,34 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   }
   emit_progress('start',TRUE)
   add_result <- function(n,ev,delta,settings,status) {
-    hash <- .solution_key(n)
-    if(exists(hash,seen,inherits=FALSE)) return(invisible(NULL))
-    assign(hash,TRUE,seen)
+    endpoints <- if(varied_roots) {
+      starts <- tapply(n$onset,n$voice,min)
+      settings$variant[c(1L,which.max(starts))]
+    }
+    if(is.null(collect)) {
+      hash <- .solution_key(n)
+      if(varied_roots) hash <- paste(hash,paste(endpoints,collapse=' > '),sep='|')
+      if(exists(hash,seen,inherits=FALSE)) return(invisible(NULL))
+      assign(hash,TRUE,seen)
+    }
+    if(focused_roots) {
+      latest <- which(abs(starts-max(starts))<=1e-8)
+      if(length(latest)==1L && starts[latest]>starts[1L]+1e-8 &&
+         all(starts[1L]<=starts+1e-8)) {
+        target <- match(endpoints[2L],root_names)
+        if(!is.na(target)) target_roots[target] <<- TRUE
+      }
+    }
     changed <- if(length(delta)) sum(delta!=0) else 0L
     occurrences <- sum(n$pitch!=n$base)
     movement <- if(length(delta)) sum(abs(delta)) else 0
-    results[[length(results)+1L]] <<- list(notes=n,settings=settings,evaluation=ev,
+    result <- list(notes=n,settings=settings,evaluation=ev,
       kind=if(o$mode=='canon' && o$repair_mode=='free' && occurrences>0) 'modified_counterpoint' else o$mode,
       changes=data.frame(source=names(delta)[delta!=0],semitones=unname(delta[delta!=0])),
       changed_sources=changed,changed_occurrences=occurrences,movement=movement,
       consonance=ev$consonance,status=status)
+    if(varied_roots) result$opening <- endpoints[1L]
+    if(is.null(collect)) results[[length(results)+1L]] <<- result else collect(result)
   }
   # Muunnokset muodostetaan laiskasti kerran kutakin aanipaikkaa varten.
   grid <- if(is.null(checkpoint)) expand.grid(p=transpositions,d=delays,a=factors,f=forms,
@@ -741,13 +774,13 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   pairs_per_root <- choose(o$voices,2)
   pair_slots <- outer(seq_len(o$voices),seq_len(o$voices),function(left,right)
     (right-1L)*(right-2L)/2L+left)
-  pairs <- if(is.null(checkpoint)) replicate(length(themes)*pairs_per_root,
+  pairs <- if(is.null(checkpoint)) replicate(nrow(root_grid)*pairs_per_root,
     new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE) else checkpoint$pairs
   onset_harmony <- !is.null(o$onset_classes)
   anchor_pairs <- !identical(o$anchor_pairs,FALSE) && o$voices==4L &&
     (o$mode=='counterpoint' || onset_harmony) && !o$repair
   anchor_index <- if(!anchor_pairs) NULL else if(!is.null(checkpoint$anchor_index))
-    checkpoint$anchor_index else replicate(length(themes),
+    checkpoint$anchor_index else replicate(nrow(root_grid),
       new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE)
   variant_keys <- as.character(seq_len(nrow(grid)))
   range_keys <- if(anchor_pairs) do.call(rbind,o$ranges)
@@ -758,8 +791,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   variant_hits <- pair_hits <- temporal_rejects <- 0L
   timing_hits <- timing_checks <- 0L
   reason_names <- c('same_motion','same_theme','doubling','range','overlap','parallel','crossing','leap','harmony_limit','sonority','set','cluster_3_1','chromatic_step','other')
-  rejected <- array(0L,dim=c(length(themes),o$voices,length(reason_names)),
-    dimnames=list(vapply(themes,function(t)t$name,character(1)),seq_len(o$voices),reason_names))
+  rejected <- array(0L,dim=c(nrow(root_grid),o$voices,length(reason_names)),
+    dimnames=list(root_names,seq_len(o$voices),reason_names))
   examples <- list()
   example_counts <- matrix(0L,nrow=o$voices,ncol=length(reason_names),
     dimnames=list(NULL,reason_names))
@@ -768,7 +801,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     rejected[current_theme,voice,reason] <<- rejected[current_theme,voice,reason]+1L
     if(example_counts[voice,reason]>=2L) return(invisible(NULL))
     g <- grid[id,]
-    examples[[length(examples)+1L]] <<- data.frame(theme=themes[[current_theme]]$name,
+    examples[[length(examples)+1L]] <<- data.frame(theme=root_names[current_theme],
       reason=reason,voice=voice,form=g$f,factor=g$a,delay=g$d,transposition=g$p,
       time=if(is.null(error) || !nrow(error)) NA_real_ else error$start[1],
       voices=if(is.null(error) || !nrow(error)) '' else error$voices[1],
@@ -928,8 +961,9 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     state
   }
   # Each theme and paused pair retain their DFS stack and next variant index.
-  roots <- if(!is.null(checkpoint)) checkpoint$roots else lapply(seq_along(themes),function(t) {
-    n <- .variation(themes[[t]],voice=1)
+  roots <- if(!is.null(checkpoint)) checkpoint$roots else lapply(seq_len(nrow(root_grid)),function(root) {
+    t <- root_grid$t[root]
+    n <- .variation(themes[[t]],form=root_grid$f[root],factor=root_grid$a[root],voice=1)
     list(stack=list(list(parts=list(n),on=n$onset,off=n$onset+n$duration,ids=0L,next_id=1L,
       timing=new.env(hash=TRUE,parent=emptyenv()))),
       choices=if(o$mode=='canon') which(grid$t==t) else seq_len(nrow(grid)),
@@ -939,12 +973,15 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   })
   build_settings <- function(root,ids) {
     g <- grid[ids,,drop=FALSE]
-    data.frame(voice=as.numeric(seq_len(length(ids)+1L)),theme=theme_names[c(root,g$t)],
-      form=c('O',g$f),factor=c(1,g$a),delay=c(0,g$d),transposition=c(0,g$p))
+    settings <- data.frame(voice=as.numeric(seq_len(length(ids)+1L)),theme=theme_names[c(root_grid$t[root],g$t)],
+      form=c(root_grid$f[root],g$f),factor=c(root_grid$a[root],g$a),delay=c(0,g$d),transposition=c(0,g$p))
+    if(varied_roots) settings$variant <- with(settings,.variant_label(theme,form,factor))
+    settings
   }
-  theme_names <- vapply(themes,function(t)t$name,character(1))
   now <- started
-  while(now<scan_deadline && any(vapply(roots,function(x) length(x$stack)>0,logical(1)))) {
+  while(now<scan_deadline) {
+    active_roots <- which(vapply(roots,function(x) length(x$stack)>0,logical(1)))
+    if(!length(active_roots)) break
     if(surveying && pair_tested>=pair_total) {
       # Sort each completed queue once. Further turns go to the back.
       for(root in seq_along(roots)) {
@@ -965,9 +1002,33 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
       emit_progress('scan',TRUE,now=continuation_started)
     }
     if(tested>=o$max_candidates || enough()) break
-    for(root in seq_along(roots)) {
+    root_order <- active_roots
+    phase_deadline <- scan_deadline
+    phase <- 'all'
+    if(focused_roots) {
+      active_seeds <- intersect(seed_roots,active_roots)
+      active_targets <- setdiff(active_roots[target_roots[active_roots]],seed_roots)
+      if(now<seed_until && length(active_seeds)) {
+        root_order <- active_seeds
+        phase_deadline <- seed_until
+        phase <- 'originals'
+      } else if(now<focus_until && length(active_targets)) {
+        root_order <- active_targets
+        phase_deadline <- focus_until
+        phase <- 'continuations'
+      } else if(now<focus_until) {
+        root_order <- union(active_seeds,active_roots)
+        phase_deadline <- focus_until
+      }
+      if(!length(opening_phases) || phase!=opening_phase) {
+        opening_phase <- phase
+        opening_phases <- c(opening_phases,phase)
+        emit_progress('scan',TRUE,now=now)
+      }
+    }
+    for(root in root_order) {
       now <- proc.time()[3]
-      if(now>=scan_deadline || tested>=o$max_candidates || enough()) break
+      if(now>=phase_deadline || tested>=o$max_candidates || enough()) break
       if(!length(roots[[root]]$stack)) next
       current_theme <- root
       first_visit <- !root %in% roots_visited
@@ -976,8 +1037,9 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         search_voice <- 2L
         emit_progress('scan',TRUE,now=now)
       }
-      o$meter <- themes[[root]]$measures
-      slice_end <- min(scan_deadline,now+0.10)
+      root_theme <- root_grid$t[root]
+      o$meter <- themes[[root_theme]]$measures
+      slice_end <- min(phase_deadline,now+0.10)
       steps <- 0L
       while(length(roots[[root]]$stack) && steps<100L && tested<o$max_candidates && !enough()) {
         if(surveying && roots[[root]]$stack[[1L]]$next_id>length(roots[[root]]$choices)) break
@@ -1012,7 +1074,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           search_voice <- voice
           if(voice==2L) pair_tested <- pair_tested+1L
         }
-        if(isTRUE(o$distinct_themes) && grid$t[id] %in% c(root,grid$t[frame$ids[-1L]])) {
+        if(isTRUE(o$distinct_themes) && grid$t[id] %in% c(root_theme,grid$t[frame$ids[-1L]])) {
           reject('same_theme',id,voice)
           next
         }
@@ -1136,7 +1198,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
       for(i in active) {
         if(proc.time()[3]>=deadline || enough()) break
         candidate <- pending[[i]]
-        current_theme <- match(candidate$settings$theme[1],vapply(themes,function(x)x$name,character(1)))
+      current_theme <- match(if(varied_roots) candidate$settings$variant[1L] else
+        candidate$settings$theme[1L],root_names)
         emit_progress('repair')
         if(is.null(candidate$resume)) repair_attempted <- repair_attempted+1L
         repair_options <- o; repair_options$meter <- candidate$meter
@@ -1161,9 +1224,16 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   next_checkpoint <- if(keep_checkpoint && (!exhausted || repair_limited>0L))
     list(roots=roots,grid=grid,variants=variants,pairs=pairs,anchor_index=anchor_index,
       pending=pending,results=results,seen=seen,survey_complete=survey_mode && !surveying,
-      survey_seconds=survey_seconds,pair_tested=pair_tested,pair_accepted=pair_accepted)
+      survey_seconds=survey_seconds,pair_tested=pair_tested,pair_accepted=pair_accepted,
+      target_roots=target_roots)
   if(length(results)) {
-    results <- head(kaanoni_rank(results,if(is.null(o$ranking)) 'balanced' else o$ranking),o$max_results)
+    results <- kaanoni_rank(results,if(is.null(o$ranking)) 'balanced' else o$ranking)
+    if(varied_roots && length(results)>o$max_results) {
+      opening <- vapply(results,`[[`,character(1),'opening')
+      # Preserve the best result for each represented opening before filling
+      # the remaining bank slots by score.
+      results <- results[sort(head(order(duplicated(opening)),o$max_results))]
+    } else results <- head(results,o$max_results)
   }
   emit_progress('done',TRUE)
   by_theme <- apply(rejected,c(1L,3L),sum)
@@ -1175,6 +1245,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         if(!exhausted) 'scan_time_limit' else if(repair_limited>0) 'repair_limit' else 'complete',
       repair_pending=length(pending),repair_attempted=repair_attempted,repair_limited=repair_limited),
     stats=list(expanded=expanded,roots_visited=roots_visited,variant_cache_hits=variant_hits,
+      opening_phases=opening_phases,continuation_openings=root_names[target_roots],
       pair_cache_hits=pair_hits,temporal_rejects=temporal_rejects,
       timing_cache_hits=timing_hits,timing_exact_checks=timing_checks,
       pair_rotation=rotate_pairs,pair_tested=pair_tested,pair_accepted=pair_accepted,pair_resumed=pair_resumed,
@@ -1185,6 +1256,312 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     repair_attempted=repair_attempted,options=o),class='kaanoni_result')
   if(keep_checkpoint) attr(result,'checkpoint') <- next_checkpoint
   result
+}
+
+.counterpoint_voice_orders <- rbind(c(1L,2L,3L),c(1L,3L,2L),c(2L,1L,3L),
+  c(2L,3L,1L),c(3L,1L,2L),c(3L,2L,1L))
+
+.counterpoint_piece <- function(result) {
+  parts <- split(result$notes,result$notes$voice)
+  starts <- vapply(parts,function(n) min(n$onset),numeric(1))
+  last <- which(abs(starts-max(starts))<=1e-8)
+  # A bridge must have a unique entrance and advance the chain in time.
+  if(length(last)!=1L || starts[last]<=starts[1L]+1e-8 ||
+     any(starts[-1L]<starts[1L]-1e-8)) return(NULL)
+  ends <- vapply(parts,function(n) max(n$onset+n$duration),numeric(1))
+  s <- result$settings
+  variants <- with(s,.variant_label(theme,form,factor))
+  result$settings$variant <- variants
+  list(result=result,first=variants[1L],last=variants[last],first_theme=s$theme[1L],
+    exit_voice=last,exit=parts[[last]],entry=parts[[1L]],
+    geometry=paste(c(sort(starts-starts[1L]),sort(ends[-last]-starts[last])),collapse='/'),
+    end=max(ends))
+}
+
+.join_counterpoint <- function(path,piece,options,deadline,reject=function(reason) NULL) {
+  entry <- piece$entry; exit <- path$exit
+  if(path$last!=piece$first || nrow(entry)!=nrow(exit)) return(reject('shared_theme'))
+  offset <- exit$onset[1L]-entry$onset[1L]
+  shift <- exit$pitch[1L]-entry$pitch[1L]
+  if(any(abs(entry$onset+offset-exit$onset)>1e-8) ||
+     any(abs(entry$duration-exit$duration)>1e-8) ||
+     any(entry$pitch+shift!=exit$pitch)) return(reject('shared_theme'))
+  if(piece$end+offset<=path$end+1e-8) return(reject('no_extension'))
+  original <- piece$result$notes
+  incoming <- original[original$voice!=1L,,drop=FALSE]
+  incoming$onset <- incoming$onset+offset
+  incoming$pitch <- incoming$pitch+shift
+  incoming$base <- incoming$base+shift
+  if(any(incoming$pitch<0 | incoming$pitch>127)) return(reject('pitch_range'))
+  shared_voice <- exit$voice[1L]
+  other_voices <- setdiff(1:4,shared_voice)
+  previous <- path$result$notes
+  previous_voices <- split(previous,previous$voice)
+  new_parts <- split(incoming,incoming$voice)
+  last_end <- vapply(previous_voices,function(n) max(n$onset+n$duration),numeric(1))
+  last_pitch <- vapply(previous_voices,function(n) n$pitch[which.max(n$onset)],numeric(1))
+  first_on <- vapply(new_parts,function(n) min(n$onset),numeric(1))
+  first_pitch <- vapply(new_parts,function(n) n$pitch[which.min(n$onset)],numeric(1))
+  available <- apply(.counterpoint_voice_orders,1L,function(order)
+    all(first_on>=last_end[other_voices[order]]-1e-8 &
+      abs(first_pitch-last_pitch[other_voices[order]])<=options$max_leap))
+  if(!any(available)) return(reject('voice_overlap_or_leap'))
+  # Apply theme-wide constraints at the individual entrances as well.
+  old_parts <- split(previous,interaction(previous$segment,previous$voice,drop=TRUE))
+  duplicated_theme <- any(vapply(new_parts,function(n) any(vapply(old_parts,function(p)
+    .same_octave_voice(p,n) || (isTRUE(options$forbid_same_motion) && .parallel_theme(p,n)),
+    logical(1))),logical(1)))
+  if(duplicated_theme) return(reject('doubling'))
+  paths <- list()
+  for(i in which(available)) {
+    if(proc.time()[3]>=deadline) break
+    map <- c(shared_voice,other_voices[.counterpoint_voice_orders[i,]])
+    next_notes <- incoming
+    next_notes$voice <- map[incoming$voice]
+    next_notes$segment <- path$segments+1L
+    n <- rbind(previous,next_notes)
+    n <- n[order(n$voice,n$onset),,drop=FALSE]
+    local <- options
+    local$meter <- path$meter
+    local$max_harmony_errors <- options$max_harmony_errors*(path$segments+1L)
+    local$max_onset_errors <- options$max_onset_errors*(path$segments+1L)
+    evaluation <- kaanoni_evaluate(n,local)
+    if(!evaluation$valid) next
+    # The incoming segment must satisfy its own budgets at the placed times.
+    placed <- original
+    placed$onset <- placed$onset+offset
+    placed$pitch <- placed$pitch+shift
+    placed$voice <- map[placed$voice]
+    local$max_harmony_errors <- options$max_harmony_errors
+    local$max_onset_errors <- options$max_onset_errors
+    if(!kaanoni_evaluate(placed,local)$valid) next
+    if(!is.null(local$onset_classes)) {
+      valid_anchor <- all(vapply(map[-1L],function(v) {
+        pair <- .evaluate(placed[placed$voice %in% c(shared_voice,v),],local,pair_only=TRUE)
+        pair$hard==0L && pair$harmony<=local$max_harmony_errors
+      },logical(1)))
+      if(!valid_anchor) next
+    }
+    settings <- piece$result$settings
+    settings$voice <- map[settings$voice]
+    settings$transposition <- settings$transposition+shift
+    settings$segment <- path$segments+1L
+    settings$segment_start <- exit$onset[1L]
+    result <- path$result
+    result$notes <- n
+    result$settings <- rbind(result$settings,settings)
+    result$evaluation <- evaluation
+    result$consonance <- evaluation$consonance
+    changed <- n[n$pitch!=n$base,,drop=FALSE]
+    changed$semitones <- changed$pitch-changed$base
+    change_source <- if(options$repair_mode=='free') paste(changed$voice,changed$source,sep='/',recycle0=TRUE)
+      else changed$source
+    result$changes <- unique(data.frame(source=change_source,semitones=changed$semitones))
+    result$changed_sources <- length(unique(change_source))
+    result$changed_occurrences <- nrow(changed)
+    result$movement <- sum(abs(result$changes$semitones))
+    result$boundary_movement <- path$result$boundary_movement+
+      sum(abs(first_pitch-last_pitch[map[-1L]]))
+    result$status <- 'joined'
+    result$segment_count <- path$segments+1L
+    result$segment_note_counts <- c(path$note_counts,nrow(original))
+    paths[[length(paths)+1L]] <- list(result=result,segments=result$segment_count,meter=path$meter,last=piece$last,
+      exit=next_notes[next_notes$voice==map[piece$exit_voice],,drop=FALSE],end=piece$end+offset,
+      note_counts=result$segment_note_counts)
+  }
+  if(length(paths)) paths else reject(if(proc.time()[3]>=deadline) 'time' else 'music_rules')
+}
+
+kaanoni_counterpoint_chain <- function(themes,options=kaanoni_options(voices=4,mode='counterpoint'),
+    segments=4L,per_transition=24L,beam_width=max(60L,floor(options$max_results)),progress=NULL,
+    bank=NULL,direction=c('any','increasing','decreasing')) {
+  direction <- match.arg(direction)
+  if(options$voices!=4L || options$mode!='counterpoint')
+    stop('Kontrapunktiketju tarvitsee neljän äänen kontrapunktihaun.')
+  limits <- c(segments,per_transition,beam_width)
+  if(any(lengths(list(segments,per_transition,beam_width))!=1L) ||
+     any(!is.finite(limits) | limits!=floor(limits) | limits<1) || segments<2)
+    stop('Tarvitaan vähintään kaksi jaksoa ja positiiviset kokonaislukuiset hakurajat.')
+  if(!is.null(progress) && !is.function(progress)) stop('progress on funktio tai NULL.')
+  if(!length(themes)) stop('Ei melodiateemoja.')
+  theme_names <- vapply(themes,`[[`,character(1),'name')
+  if(anyDuplicated(theme_names)) stop('Kontrapunktiketju tarvitsee yksilölliset teeman nimet.')
+  started <- proc.time()[3]
+  deadline <- started+options$seconds
+  pools <- new.env(hash=TRUE,parent=emptyenv())
+  transitions <- character()
+  accepted <- 0L
+  singles <- list()
+  trim_singles <- function(results) {
+    ranked <- kaanoni_rank(results,options$ranking)
+    keys <- vapply(ranked,function(r) .solution_key(r$notes),character(1))
+    head(ranked[!duplicated(keys)],options$max_results)
+  }
+  ranked_paths <- function(paths,cap=length(paths),bank_order=FALSE) {
+    if(!length(paths)) return(paths)
+    scores <- lapply(seq_along(paths),function(i) {
+      r <- paths[[i]]$result
+      r$path_index <- i
+      if(bank_order) r$boundary_movement <- sum(abs(r$settings$transposition))
+      r
+    })
+    ranked <- kaanoni_rank(scores,options$ranking)
+    paths[vapply(head(ranked,cap),`[[`,integer(1),'path_index')]
+  }
+  trim <- function(pool) {
+    pool <- ranked_paths(pool,bank_order=TRUE)
+    keys <- vapply(pool,function(p) paste(p$result$notes$pitch,collapse=','),character(1))
+    settings <- vapply(pool,function(p) paste(as.matrix(p$result$settings),collapse='/'),character(1))
+    pool <- pool[!duplicated(data.frame(keys,settings))]
+    shape <- vapply(pool,function(p) paste(nrow(p$result$notes),p$exit_voice,p$result$settings$form[p$exit_voice],
+      p$result$settings$factor[p$exit_voice],p$exit$pitch[1L],p$exit$onset[1L],sep='/'),character(1))
+    geometry <- vapply(pool,`[[`,character(1),'geometry')
+    # Keep both early and late entrances available. Pitch diversity alone
+    # can fill the bank with equally good pieces whose voices are still busy.
+    head(pool[order(duplicated(geometry),duplicated(paste(geometry,shape)))],per_transition)
+  }
+  collect <- function(result) {
+    singles[[length(singles)+1L]] <<- result
+    if(length(singles)>=2*options$max_results) singles <<- trim_singles(singles)
+    piece <- .counterpoint_piece(result)
+    if(is.null(piece)) return(invisible(NULL))
+    accepted <<- accepted+1L
+    key <- paste(piece$first,piece$last,sep=' > ')
+    pool <- pools[[key]]
+    if(is.null(pool)) transitions <<- c(transitions,key)
+    pool[[length(pool)+1L]] <- piece
+    if(length(pool)>=2*per_transition) pool <- trim(pool)
+    pools[[key]] <- pool
+    invisible(NULL)
+  }
+  notify <- function(stage,p) {
+    if(is.null(progress)) return(invisible(NULL))
+    p$stage <- stage
+    p$elapsed <- unname(proc.time()[3]-started)
+    p$seconds <- options$seconds
+    p$budget_fraction <- p$elapsed/options$seconds
+    p$transitions <- length(transitions)
+    progress(p)
+  }
+  bank_options <- options
+  bank_options$seconds <- options$seconds*0.7
+  bank_options$stop_after_results <- FALSE
+  bank_options$survey_pairs_first <- FALSE
+  if(is.null(bank)) {
+    bank <- .generate(themes,bank_options,if(!is.null(progress)) function(p) {
+      p$found <- accepted
+      notify('counterpoint_bank',p)
+    },collect=collect,opening_variants=TRUE)
+  } else {
+    if(bank$options$voices!=4L || bank$options$mode!='counterpoint')
+      stop('Ratkaisupankin pitää sisältää neliäänisiä kontrapunkteja.')
+    for(result in bank$results) collect(result)
+  }
+  pieces <- lapply(transitions,function(key) trim(pools[[key]]))
+  coverage <- data.frame(
+    from=vapply(pieces,function(pool) pool[[1L]]$first,character(1)),
+    to=vapply(pieces,function(pool) pool[[1L]]$last,character(1)),retained=lengths(pieces))
+  # Seed in rounds so that every retained transition offers a starting point.
+  pieces <- as.list(unlist(lapply(seq_len(max(c(0L,lengths(pieces)))),function(i)
+    lapply(pieces[lengths(pieces)>=i],`[[`,i)),recursive=FALSE))
+  outgoing <- split(pieces,vapply(pieces,`[[`,character(1),'first'))
+  paths <- lapply(pieces,function(p) {
+    r <- p$result
+    r$notes$segment <- 1L
+    r$settings$segment <- 1L
+    r$settings$segment_start <- p$entry$onset[1L]
+    r$kind <- 'counterpoint_chain'
+    r$segment_count <- 1L
+    r$boundary_movement <- 0
+    list(result=r,segments=1L,last=p$last,exit=p$exit,end=p$end,
+      meter=themes[[match(p$first_theme,theme_names)]]$measures, note_counts=nrow(r$notes))
+  })
+  longest <- min(1L,length(paths))
+  linked <- checked <- 0L
+  theme_matches <- direction_matches <- 0L
+  join_rejections <- setNames(integer(7L),c('shared_theme','no_extension','pitch_range',
+    'voice_overlap_or_leap','doubling','music_rules','time'))
+  reject_join <- function(reason) {
+    join_rejections[reason] <<- join_rejections[reason]+1L
+    NULL
+  }
+  last_update <- started
+  for(depth in seq.int(2L,segments)) {
+    now <- proc.time()[3]
+    if(!length(paths) || now>=deadline) break
+    level_deadline <- now+(deadline-now)/(segments-depth+1L)
+    extensions <- list()
+    seen <- new.env(hash=TRUE,parent=emptyenv())
+    notify('counterpoint_join',list(theme=0L,themes=length(themes),tested=bank$tested,
+      found=length(paths),chain_segments=depth-1L,joins=checked))
+    # Process one continuation from each starting path per round.
+    choices <- lapply(paths,function(p) {
+      choices <- outgoing[[p$last]]
+      theme_matches <<- theme_matches+length(choices)
+      if(direction=='any') return(choices)
+      last_count <- tail(p$note_counts,1L)
+      counts <- vapply(choices,function(piece) nrow(piece$result$notes),integer(1))
+      choices[if(direction=='increasing') counts>last_count else counts<last_count]
+    })
+    remaining <- lengths(choices)
+    direction_matches <- direction_matches+sum(remaining)
+    while(any(remaining>0L) && proc.time()[3]<deadline) {
+      for(i in which(remaining>0L)) {
+        now <- proc.time()[3]
+        if(now>=deadline || (length(extensions) && now>=level_deadline)) break
+        j <- length(choices[[i]])-remaining[i]+1L
+        remaining[i] <- remaining[i]-1L
+        checked <- checked+1L
+        if(now-last_update>=0.2 && !is.null(progress)) {
+          last_update <- now
+          notify('counterpoint_join',list(theme=0L,themes=length(themes),tested=bank$tested,
+            found=length(extensions),chain_segments=depth-1L,joins=checked))
+        }
+        joined <- .join_counterpoint(paths[[i]],choices[[i]][[j]],options,deadline,reject_join)
+        for(path in joined) {
+          n <- path$result$notes
+          key <- paste(path$result$settings$theme[1L],path$last,path$exit$voice[1L],path$exit$onset[1L],
+            paste(n$voice,n$onset,n$duration,n$pitch,collapse=';'),sep='|')
+          if(!is.null(seen[[key]])) next
+          seen[[key]] <- TRUE
+          linked <- linked+1L
+          extensions[[length(extensions)+1L]] <- path
+        }
+        if(length(extensions)>=2*beam_width) extensions <- ranked_paths(extensions,beam_width)
+        if(depth==segments && isTRUE(options$stop_after_results) &&
+           length(extensions)>=min(beam_width,options$max_results)) break
+      }
+      if(depth==segments && isTRUE(options$stop_after_results) &&
+         length(extensions)>=min(beam_width,options$max_results)) break
+      # Keep time for the remaining depths once this level has a viable beam.
+      if(length(extensions)>=beam_width || (length(extensions) && proc.time()[3]>=level_deadline)) break
+    }
+    if(!length(extensions)) break
+    paths <- ranked_paths(extensions,beam_width)
+    longest <- depth
+  }
+  results <- if(longest>=2L) lapply(ranked_paths(paths,options$max_results),`[[`,'result')
+    else trim_singles(singles)
+  exhausted_time <- proc.time()[3]>=deadline
+  termination <- if(longest>=segments) 'complete' else if(exhausted_time) 'chain_time_limit' else
+    'chain_pool_limit'
+  bank$options <- options
+  bank$results <- results
+  bank$found_total <- length(results)
+  bank$unchanged_found <- sum(vapply(results,function(r) r$changed_occurrences==0L,logical(1)))
+  bank$elapsed <- unname(proc.time()[3]-started)
+  bank$status <- if(longest>=segments) 'counterpoint_chain_complete' else if(longest>=2L)
+    'counterpoint_chain_partial' else if(exhausted_time) 'search_limit' else
+    'counterpoint_chain_no_join'
+  bank$diagnostics$bank_termination <- bank$diagnostics$termination
+  bank$diagnostics$termination <- termination
+  bank$chain <- list(target=segments,longest=longest,bank_size=length(pieces),accepted=accepted,
+    transitions=length(transitions),joins=checked,linked=linked,coverage=coverage,
+    showing_singles=longest<2L && length(results)>0L,direction=direction,
+    theme_matches=theme_matches,direction_matches=direction_matches,join_rejections=join_rejections)
+  notify('done',list(theme=0L,themes=length(themes),tested=bank$tested,found=length(results),
+    chain_segments=longest,joins=checked))
+  bank
 }
 
 .phrase_boundary_movement <- function(parts) {
@@ -1390,7 +1767,9 @@ kaanoni_debug <- function(result) {
   labels <- .kaanoni_rejection_labels
   terms <- c(result_limit='Pyydetty ratkaisumaara tayttyi',candidate_limit='Ehdokasraja tayttyi',
     scan_time_limit='Muunnoshaun aikabudjetti tayttyi',repair_limit='Korjaushaku jai kesken',
-    search_limit='Osa saehauista jai kesken',complete='Valittu haku valmistui')
+    search_limit='Osa saehauista jai kesken',complete='Valittu haku valmistui',
+    chain_pool_limit='Säilytetystä ratkaisupankista ei löytynyt tavoitepituista ketjua',
+    chain_time_limit='Ketjutuksen aikabudjetti täyttyi')
   d <- result$diagnostics
   if(is.null(d)) return('Tasta vanhasta hakutuloksesta ei ole diagnostiikkaa. Tee uusi haku.')
   lines <- c(paste('Haun tila:',result$status),paste('Lopetussyy:',terms[d$termination]),
@@ -1439,7 +1818,34 @@ kaanoni_debug <- function(result) {
     lines <- c(lines,'','Esimerkkeja hylatyista osayhdistelmista (ajat teeman alusta neljasosina):',
       capture.output(print(d$examples,row.names=FALSE)))
   }
+  if(!is.null(result$chain)) {
+    chain <- result$chain
+    reasons <- c(shared_theme='Yhteisen teeman nuotit tai rytmi eivät täsmää',
+      no_extension='Liitos ei pidennä ketjua',pitch_range='Transpositio ylittää MIDI-alueen',
+      voice_overlap_or_leap='Ääni on varattu tai sävelhyppy liian suuri',
+      doubling='Teeman samanaikainen kaksinnus',
+      music_rules='Sijoitettu jakso tai ketju rikkoo sävellyssääntöjä',
+      time='Ketjutuksen aikaraja')
+    rejected <- chain$join_rejections[chain$join_rejections>0L]
+    lines <- c(lines,paste('Ratkaisupankki:',chain$bank_size,'nelikkoa,',chain$transitions,
+      'varianttisiirtymää;',chain$accepted,'nelikkoa tarjolla ennen siirtymäkohtaista karsintaa.'),
+      if(!is.null(chain$theme_matches)) paste('Teemavariantin perusteella sopivia jatkoehdokkaita:',
+        chain$theme_matches,'; sävelmääräehdon jälkeen:',chain$direction_matches),
+      paste('Liitoksia kokeiltu:',chain$joins,'; hyväksyttyjä jatkoja:',chain$linked),
+      if(length(rejected)) paste(unname(reasons[names(rejected)]),rejected,sep=': '),
+      paste('Pisin jaksojono:',chain$longest,'/',chain$target),
+      paste('Ratkaisupankin haun lopetussyy:',terms[d$bank_termination]),
+      if(nrow(chain$coverage)) capture.output(print(chain$coverage,row.names=FALSE)))
+  }
   if(!is.null(result$stats$roots_visited)) lines <- c(lines,'',paste('Kaydyt lahtoteemat:',paste(result$stats$roots_visited,collapse=', ')))
+  if(length(result$stats$opening_phases)) {
+    phases <- c(originals='Alkuperäiset O / 1x -aloitukset',
+      continuations='Lopetusvariantteihin kohdistetut aloitukset',all='Kaikki valitut aloitukset')
+    lines <- c(lines,paste('Aloitushaun vaiheet:',paste(phases[result$stats$opening_phases],collapse=' → ')),
+      if(length(result$stats$continuation_openings))
+        paste('Jatkoiksi tunnistetut aloitusvariantit:',
+          paste(result$stats$continuation_openings,collapse=', ')))
+  }
   if(isTRUE(result$stats$pair_rotation)) lines <- c(lines,paste(
     'Parien vuorottelu: kokeiluja',result$stats$pair_tested,'· hyväksyttyjä pareja',result$stats$pair_accepted,
     '· jatkettuja hakuvuoroja',result$stats$pair_resumed))
@@ -1458,6 +1864,13 @@ kaanoni_debug <- function(result) {
 
 print.kaanoni_result <- function(x,...) {
   cat('Ratkaisuja:',length(x$results),' Tarkastettuja kokonaisuuksia:',x$tested,' Tila:',x$status,'\n')
+  if(!is.null(x$chain)) {
+    cat('Ketjuhaussa',x$chain$bank_size,'nelikkoa ja',x$chain$transitions,
+      'varianttisiirtymää. Pisin jaksojono:',x$chain$longest,'/',x$chain$target,'.\n')
+    cat('Liitoksia kokeiltu:',x$chain$joins,'; hyväksyttyjä jatkoja:',x$chain$linked,'.\n')
+    if(isTRUE(x$chain$showing_singles))
+      cat('Ketjua ei löytynyt. Tuloksissa näytetään yksittäiset neliääniset kontrapunktit.\n')
+  }
   if(!is.null(x$phrase_count)) cat('Sakeita kokonaisuudessa:',x$phrase_count,' Virheraja koskee kutakin saetta erikseen.\n')
   if(!is.null(x$found_total)) cat('Loytyi yhteensa:',x$found_total,
       ' Joista ilman korjauksia:',x$unchanged_found,'\n')
@@ -1526,13 +1939,21 @@ kaanoni_write <- function(result,path,gap_bars=1,time=c(4,4),tempo=60,best_n=NUL
   bar <- time[1]*4/time[2]; cursor <- 0; all <- list(); labels <- list()
   for(i in seq_along(result$results)) {
     r <- result$results[[i]]; n <- r$export_notes
+    is_chain <- !is.null(r$segment_count)
     labels[[length(labels)+1L]] <- data.frame(onset=cursor,text=paste0('Ratkaisu ',i,'; muutokset ',r$changed_sources,
       '/',r$changed_occurrences,'; virheet ',r$evaluation$harmony,'; ',
-      paste(apply(r$settings,1,function(s) paste(s,collapse='/')),collapse=' | '),
+      if(is_chain) paste('Ketjun jaksoja',r$segment_count) else
+        paste(apply(r$settings,1,function(s) paste(s,collapse='/')),collapse=' | '),
       '; kirjoitettu aania ',r$written_voices,'/',length(unique(r$notes$voice)),
       if(any(r$voice_map$original!=r$voice_map$representative)) paste0('; yhdistetty ',
         paste(with(subset(r$voice_map,original!=representative),
           paste0(original,'->',representative,' (',semitones,' st)')),collapse=', ')) else ''))
+    if(is_chain) for(j in seq_len(r$segment_count)) {
+      s <- r$settings[r$settings$segment==j,,drop=FALSE]
+      labels[[length(labels)+1L]] <- data.frame(onset=cursor+s$segment_start[1L],
+        text=paste0('Ratkaisu ',i,', jakso ',j,'; ',
+          paste(apply(s[,1:6],1,paste,collapse='/'),collapse=' | ')))
+    }
     if(!is.null(r$phrases) && length(r$phrases)>1) for(j in 2:length(r$phrases)) {
       ph <- r$phrases[[j]]
       labels[[length(labels)+1L]] <- data.frame(onset=cursor+ph$start,
