@@ -140,7 +140,23 @@ kaanoni_ui <- function() {
 ui <- function(request) {
   key <- kaanoni_chord_chain_key(request$QUERY_STRING)
   if(!is.null(key)) return(kaanoni_chord_chain_ui(key))
-  fluidPage(tags$script(src='canon-gm/spessasynth/chordchain-soundfont.min.js'),
+  fluidPage(tags$head(tags$style(HTML('
+    .shiny-progress-notification {
+      display: flex;
+      flex-direction: column;
+      height: min(330px, 65vh);
+    }
+    .shiny-progress-notification .progress { flex-shrink: 0; }
+    .shiny-progress-notification .progress-text {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+    }
+    .shiny-progress-notification .progress-message,
+    .shiny-progress-notification .progress-detail { display: block; }
+    .shiny-progress-notification .progress-detail { white-space: pre-line; }
+  '))),tags$script(src='canon-gm/spessasynth/chordchain-soundfont.min.js'),
     tags$script(src='canon-playback.js'),titlePanel(app_title),tabsetPanel(id='workflow',
     tabPanel('1. Kaanoni',value='canon',kaanoni_ui()),
     tabPanel('2. ChordChain',value='chord_chain',uiOutput('chord_chain_frame'))))
@@ -245,36 +261,40 @@ server <- function(input,output,session) {
         stages <- c(counterpoint_bank='Neliäänisten ratkaisujen keruu',counterpoint_join='Neliäänisten jaksojen liittäminen',
           phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekaanonien haku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
           repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
-        detail <- sprintf('Aika %.0f / %.0f s · teema %d/%d',p$elapsed,p$seconds,p$theme,p$themes)
+        time <- sprintf('Aika %.0f / %.0f s',p$elapsed,p$seconds)
         message <- unname(stages[p$stage])
+        pairs <- NULL
         if(isTRUE(p$track_pairs)) {
           if(isTRUE(p$surveying_pairs)) {
             message <- 'Kaksiäänisten parien kartoitus'
-            detail <- sprintf('Kartoitusaika %.0f s · teema %d/%d · pareja testattu %d / %d · hyväksytty %d',
-              p$elapsed,p$theme,p$themes,p$pair_tested,p$pair_total,p$pair_accepted)
+            time <- sprintf('Kartoitusaika %.0f s',p$elapsed)
+            pairs <- sprintf('Pareja testattu %d / %d',p$pair_tested,p$pair_total)
           } else {
-            if(isTRUE(p$survey_seconds>0)) detail <- sprintf(
-              'Jatkohaun aika %.0f / %.0f s · teema %d/%d',
-              p$continuation_elapsed,p$seconds,p$theme,p$themes)
-            detail <- paste0(detail,sprintf(' · pareja testattu %d · hyväksytty %d',p$pair_tested,p$pair_accepted))
+            if(isTRUE(p$survey_seconds>0)) time <- sprintf(
+              'Jatkohaun aika %.0f / %.0f s',p$continuation_elapsed,p$seconds)
+            pairs <- sprintf('Pareja testattu %d',p$pair_tested)
             if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
           }
+          pairs <- c(pairs,sprintf('Hyväksyttyjä pareja %d',p$pair_accepted))
         }
-        detail <- paste0(detail,sprintf(' · kokonaisia ehdokkaita %d · ratkaisuja %d',p$tested,p$found))
+        detail <- c(time,sprintf('Teema %d/%d',p$theme,p$themes),pairs,
+          sprintf('Kokonaisia ehdokkaita %d',p$tested),sprintf('Ratkaisuja %d',p$found))
+        if(!is.null(p$continuation_found))
+          detail <- c(detail,sprintf('Jatkohaussa löytyneitä nelikkoja %d',p$continuation_found))
         if(p$stage=='scan' && identical(p$opening_phase,'originals'))
           message <- 'Nelikot alkuperäisillä aloituksilla'
         if(p$stage=='scan' && identical(p$opening_phase,'continuations'))
           message <- 'Nelikot löydettyjen lopetusvarianttien jatkoksi'
-        if(!is.null(p$transitions)) detail <- paste0(detail,sprintf(' · varianttisiirtymiä %d',p$transitions))
-        if(!is.null(p$chain_segments)) detail <- paste0(detail,sprintf(' · jaksoja %d · liitosyrityksiä %d',
-          p$chain_segments,p$joins))
+        if(!is.null(p$transitions)) detail <- c(detail,sprintf('Varianttisiirtymiä %d',p$transitions))
+        if(!is.null(p$chain_segments)) detail <- c(detail,sprintf('Jaksoja %d',p$chain_segments),
+          sprintf('Liitosyrityksiä %d',p$joins))
         if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
           reason <- kaanoni_rejection_summary(p$rejection_counts,1L)
-          if(nzchar(reason)) detail <- paste0(detail,' · yleisin hylkäys tässä teemassa: ',reason)
+          if(nzchar(reason)) detail <- c(detail,paste('Yleisin hylkäys tässä teemassa:',reason))
         }
-        if(p$stage=='repair') detail <- paste0(detail,' · korjaushaussa ',p$repair_attempted,'/',p$repair_candidates)
+        if(p$stage=='repair') detail <- c(detail,sprintf('Korjaushaussa %d/%d',p$repair_attempted,p$repair_candidates))
         setProgress(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
-          message=message,detail=detail)
+          message=message,detail=paste(detail,collapse='\n'))
       }
       if(phrase) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
         same_transposition=!identical(input$phrase_same_interval,FALSE))
@@ -312,7 +332,7 @@ server <- function(input,output,session) {
     added <- withProgress(message='Haetaan nelikoita ketjujen lopetusvarianteista',value=0,{
       kaanoni_generate(bank$chain_themes,o,opening_variants=TRUE,opening_targets=targets,
         progress=function(p) setProgress(value=p$budget_fraction,
-          detail=sprintf('Aloitus %d/%d · nelikkoja %d',p$theme,p$themes,p$found)))
+          detail=sprintf('Aloitus %d/%d\nJatkohaussa löytyneitä nelikkoja %d',p$theme,p$themes,p$found)))
     })
     if(!length(added$results)) {
       showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
@@ -328,6 +348,9 @@ server <- function(input,output,session) {
     }
     bank$results <- kaanoni_rank(combined[!duplicated(keys)],o$ranking)
     bank$found_total <- bank$found_total+added_count
+    prior_continuations <- bank$stats$continuation_found
+    if(is.null(prior_continuations)) prior_continuations <- 0L
+    bank$stats$continuation_found <- prior_continuations+added_count
     bank$tested <- bank$tested+added$tested
     extra_bank(list(run=input$run,bank=bank))
     chain_view(NULL)
@@ -356,7 +379,7 @@ server <- function(input,output,session) {
       kaanoni_counterpoint_chain(bank$chain_themes,o,limits[1L],limits[2L],
         bank=bank,direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction,
         progress=function(p) setProgress(value=min(1,p$budget_fraction),
-          detail=sprintf('Jaksoja %d · liitosyrityksiä %d',p$chain_segments,p$joins)))
+          detail=sprintf('Jaksoja %d\nLiitosyrityksiä %d',p$chain_segments,p$joins)))
     })
     chain$chain_themes <- chain$chain_options <- NULL
     chain_view(list(run=input$run,result=chain))
@@ -406,6 +429,8 @@ server <- function(input,output,session) {
     if(!is.null(r$chain_themes) && length(r$results)) {
       cat(sprintf('Ratkaisupankissa %d neliäänistä ratkaisua (%d löydetty, %d ehdokasta tarkastettu).\n',
         length(r$results),r$found_total,r$tested))
+      if(!is.null(r$stats$continuation_found))
+        cat(sprintf('Kaikista löydetyistä nelikoista %d löytyi jatkohaussa.\n',r$stats$continuation_found))
       cat('Valitse Ketjuta pankin ratkaisut.\n')
     } else print(r)
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')

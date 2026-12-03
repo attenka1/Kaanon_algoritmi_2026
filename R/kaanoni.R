@@ -282,10 +282,11 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   strong_times <- if(interval_harmony && length(times) && isTRUE(o$allow_weak_steps) && identical(o$metric_mode,'auto'))
     .metric_strong_times(o$meter,max(times)) else NULL
   overlap <- good <- total <- 0
-  parallel_history <- new.env(hash=TRUE,parent=emptyenv())
   gap_tolerance <- if(is.null(o$parallel_gap_tolerance)) 0.125 else o$parallel_gap_tolerance
-  counted_pairs <- new.env(hash=TRUE,parent=emptyenv())
-  counted_chords <- new.env(hash=TRUE,parent=emptyenv())
+  if(!pair_only) {
+    counted_pairs <- new.env(hash=TRUE,parent=emptyenv())
+    counted_chords <- new.env(hash=TRUE,parent=emptyenv())
+  }
   allowed <- (0:11) %in% o$allowed_intervals
   thresholds <- timeline+1e-8
   # Compact keys preserve the same note-pair identity across event boundaries.
@@ -310,6 +311,8 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   }
   fast_pair <- !is.null(pair_rows) && (!interval_harmony ||
     (!o$dissonances && !isTRUE(o$allow_weak_steps)))
+  if(o$forbid_parallels && !fast_pair)
+    parallel_history <- new.env(hash=TRUE,parent=emptyenv())
   if(fast_pair && length(events)) {
     left <- pair_rows[[1L]][events]; right <- pair_rows[[2L]][events]
     if(voice[left[1L]]>voice[right[1L]]) {
@@ -681,6 +684,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
 .generate <- function(themes,options,progress,checkpoint=NULL,keep_checkpoint=FALSE,collect=NULL,
     opening_variants=FALSE,opening_targets=NULL) {
   o <- options; started <- proc.time()[3]
+  forbid_motion <- isTRUE(o$forbid_same_motion)
   survey_mode <- isTRUE(o$survey_pairs_first) && !identical(o$rotate_pairs,FALSE) &&
     o$voices==4L && !o$repair && (o$mode=='counterpoint' || !is.null(o$onset_classes))
   surveying <- survey_mode && !isTRUE(checkpoint$survey_complete)
@@ -721,6 +725,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
   focus_until <- started+(scan_deadline-started)*0.90
   opening_phase <- 'all'
   opening_phases <- character()
+  count_continuations <- focused_roots || !is.null(opening_targets)
+  continuation_found <- if(is.null(checkpoint$continuation_found)) 0L else checkpoint$continuation_found
   pair_total <- nrow(root_grid)*length(forms)*length(factors)*length(delays)*
     length(transpositions)*(if(o$mode=='counterpoint') length(themes) else 1L)
   search_voice <- 0L
@@ -737,6 +743,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
       surveying_pairs=surveying,pair_total=pair_total,survey_seconds=survey_seconds,
       theme=current_theme,themes=nrow(root_grid),expanded=expanded,opening_phase=opening_phase,
       tested=tested,candidate_limit=o$max_candidates,found=if(stage=='done') found_total else length(results),
+      continuation_found=if(count_continuations) continuation_found,
       track_pairs=track_pairs,pair_tested=pair_tested,pair_accepted=pair_accepted,search_voice=search_voice,
       repair_attempted=repair_attempted,repair_candidates=length(pending),
       rejection_counts=if(current_theme>0L) colSums(rejected[current_theme,,]) else numeric()))
@@ -775,6 +782,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
       changed_sources=changed,changed_occurrences=occurrences,movement=movement,
       consonance=ev$consonance,status=status)
     if(varied_roots) result$opening <- endpoints[1L]
+    if(count_continuations && (opening_phase=='continuations' || !is.null(opening_targets)))
+      continuation_found <<- continuation_found+1L
     if(is.null(collect)) results[[length(results)+1L]] <<- result else collect(result)
   }
   # Muunnokset muodostetaan laiskasti kerran kutakin aanipaikkaa varten.
@@ -805,6 +814,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
     checkpoint$anchor_index else replicate(nrow(root_grid),
       new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE)
   variant_keys <- as.character(seq_len(nrow(grid)))
+  anchor_stride <- pair_stride+1
+  compact_anchor_keys <- anchor_stride*o$voices^2-1<=.Machine$integer.max
   range_keys <- if(anchor_pairs) do.call(rbind,o$ranges)
   same_ranges <- if(anchor_pairs) vapply(seq_len(o$voices),function(v)
     which(range_keys[,1L]==range_keys[v,1L] & range_keys[,2L]==range_keys[v,2L])[1L],
@@ -843,8 +854,9 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
       return(cached)
     }
     x <- .variation(themes[[grid$t[id]]],grid$f[id],grid$a[id],grid$d[id],grid$p[id],voice)
-    bucket[[key]] <- x
-    x
+    variant <- list(notes=x,shape=as.double(x$pitch)-x$pitch[1L],limits=range(x$pitch))
+    bucket[[key]] <- variant
+    variant
   }
   # Pino sailyttaa tahanastisten aanten yhteiset soivat jaksot.
   intersect_playing <- function(on,off,other_on,other_off) {
@@ -884,7 +896,10 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
     voice <- length(ids)+1L
     index <- anchor_index[[root]]
     lapply(seq_along(ids),function(v) {
-      key <- paste(same_ranges[v],same_ranges[voice],ids[v],sep='/')
+      key <- if(compact_anchor_keys) {
+        role <- (same_ranges[v]-1L)*o$voices+same_ranges[voice]-1L
+        as.character(as.integer(role*anchor_stride+ids[v]))
+      } else paste(same_ranges[v],same_ranges[voice],ids[v],sep='/')
       row <- index[[key]]
       if(is.null(row)) {
         row <- new.env(hash=TRUE,parent=emptyenv())
@@ -991,7 +1006,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
   roots <- if(!is.null(checkpoint)) checkpoint$roots else lapply(seq_len(nrow(root_grid)),function(root) {
     t <- root_grid$t[root]
     n <- .variation(themes[[t]],form=root_grid$f[root],factor=root_grid$a[root],voice=1)
-    list(stack=list(list(parts=list(n),on=n$onset,off=n$onset+n$duration,ids=0L,next_id=1L,
+    list(stack=list(list(parts=list(n),shapes=list(as.double(n$pitch)-n$pitch[1L]),
+      on=n$onset,off=n$onset+n$duration,ids=0L,next_id=1L,
       timing=new.env(hash=TRUE,parent=emptyenv()))),
       choices=if(o$mode=='canon') which(grid$t==t) else seq_len(nrow(grid)),
       pair_queue=list(),discovery_steps=0L,pair_steps=0L,pair_turns=0L,
@@ -1132,14 +1148,26 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
             next
           }
         }
-        x <- get_variant(id,voice)
-        if(isTRUE(o$forbid_same_motion) && any(vapply(frame$parts,.parallel_theme,logical(1),b=x))) {
-          reject('same_motion',id,voice)
-          next
+        variant <- get_variant(id,voice)
+        x <- variant$notes
+        # A constant pitch offset requires the same relative pitch sequence.
+        # Keep the exact timing check and the original rejection priority.
+        doubled <- repeated_motion <- FALSE
+        for(v in seq_along(frame$shapes)) {
+          if(!identical(frame$shapes[[v]],variant$shape)) next
+          part <- frame$parts[[v]]
+          octave <- (part$pitch[1L]-x$pitch[1L])%%12L==0L
+          if((octave && doubled) || (!octave && !forbid_motion)) next
+          if(octave) doubled <- .same_octave_voice(part,x)
+          else if(.parallel_theme(part,x)) {
+            repeated_motion <- TRUE
+            break
+          }
         }
-        duplicate <- any(vapply(frame$parts,.same_octave_voice,logical(1),b=x))
-        if(duplicate) {reject('doubling',id,voice);next}
-        if(!o$repair && any(x$pitch<o$ranges[[voice]][1] | x$pitch>o$ranges[[voice]][2])) {reject('range',id,voice);next}
+        if(repeated_motion) {reject('same_motion',id,voice);next}
+        if(doubled) {reject('doubling',id,voice);next}
+        if(!o$repair && (variant$limits[1L]<o$ranges[[voice]][1L] ||
+                        variant$limits[2L]>o$ranges[[voice]][2L])) {reject('range',id,voice);next}
         playing <- overlap_for(frame,x,timing_keys[id])
         # Lisattava aani voi vain vahentaa kaikkien aanten yhteista soivaa aikaa.
         if(identical(playing,FALSE)) {
@@ -1199,7 +1227,8 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
           }
         } else {
           if(track_pairs && voice==2L) pair_accepted <- pair_accepted+1L
-          next_frame <- list(parts=c(frame$parts,list(x)),on=playing$on,off=playing$off,
+          next_frame <- list(parts=c(frame$parts,list(x)),shapes=c(frame$shapes,list(variant$shape)),
+            on=playing$on,off=playing$off,
             ids=c(frame$ids,id),next_id=1L,harmony=total_harmony,
             timing=new.env(hash=TRUE,parent=emptyenv()))
           if(surveying && depth==1L) {
@@ -1253,7 +1282,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
     list(roots=roots,grid=grid,variants=variants,pairs=pairs,anchor_index=anchor_index,
       pending=pending,results=results,seen=seen,survey_complete=survey_mode && !surveying,
       survey_seconds=survey_seconds,pair_tested=pair_tested,pair_accepted=pair_accepted,
-      target_roots=target_roots)
+      target_roots=target_roots,continuation_found=continuation_found)
   if(length(results)) {
     results <- kaanoni_rank(results,if(is.null(o$ranking)) 'balanced' else o$ranking)
     if(varied_roots && length(results)>o$max_results) {
@@ -1274,6 +1303,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL, o
       repair_pending=length(pending),repair_attempted=repair_attempted,repair_limited=repair_limited),
     stats=list(expanded=expanded,roots_visited=roots_visited,variant_cache_hits=variant_hits,
       opening_phases=opening_phases,continuation_openings=root_names[target_roots],
+      continuation_found=if(count_continuations) continuation_found,
       pair_cache_hits=pair_hits,temporal_rejects=temporal_rejects,
       timing_cache_hits=timing_hits,timing_exact_checks=timing_checks,
       pair_rotation=rotate_pairs,pair_tested=pair_tested,pair_accepted=pair_accepted,pair_resumed=pair_resumed,
@@ -1904,6 +1934,8 @@ kaanoni_debug <- function(result) {
         paste('Jatkoiksi tunnistetut aloitusvariantit:',
           paste(result$stats$continuation_openings,collapse=', ')))
   }
+  if(!is.null(result$stats$continuation_found))
+    lines <- c(lines,paste('Nelikkoja löytynyt kohdennetussa jatkohaussa:',result$stats$continuation_found))
   if(isTRUE(result$stats$pair_rotation)) lines <- c(lines,paste(
     'Parien vuorottelu: kokeiluja',result$stats$pair_tested,'· hyväksyttyjä pareja',result$stats$pair_accepted,
     '· jatkettuja hakuvuoroja',result$stats$pair_resumed))

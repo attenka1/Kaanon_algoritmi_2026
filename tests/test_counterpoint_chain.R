@@ -71,15 +71,20 @@ stopifnot(is.null(.join_counterpoint(occupied,next_piece,options,deadline)))
 opening_options <- kaanoni_options(voices=2,mode='counterpoint',forms='RI',factors=c(1,2),
   delays=1,transpositions=0,forbid_parallels=FALSE,allowed_intervals=0:11,max_results=100,
   seconds=5)
-varied <- kaanoni_generate(themes,opening_options,opening_variants=TRUE)
+progress_end <- NULL
+varied <- kaanoni_generate(themes,opening_options,opening_variants=TRUE,
+  progress=function(p) if(p$stage=='done') progress_end <<- p)
 stopifnot(any(vapply(varied$results,function(r) r$settings$variant[1L]=='T3 / RI / 2x',logical(1))))
 stopifnot(varied$status=='exhaustive',
   identical(head(varied$stats$roots_visited,4L),1:4),
   identical(head(varied$stats$opening_phases,2L),c('originals','continuations')),
+  varied$stats$continuation_found>0L,varied$stats$continuation_found<varied$found_total,
+  identical(progress_end$continuation_found,varied$stats$continuation_found),
   any(grepl(' / RI / 2x$',varied$stats$continuation_openings)))
 targeted <- kaanoni_generate(themes,opening_options,opening_variants=TRUE,
   opening_targets='T3 / RI / 2x')
 stopifnot(targeted$status=='exhaustive',length(targeted$results)>0L,
+  targeted$stats$continuation_found==targeted$found_total,
   identical(targeted$stats$roots_visited,1L),
   identical(unique(vapply(targeted$results,`[[`,character(1),'opening')),'T3 / RI / 2x'))
 normal <- kaanoni_generate(themes,opening_options)
