@@ -215,9 +215,13 @@ kaanoni_pc_key <- function(p) {
   d[1]%%12==0 && all(d==d[1])
 }
 
-.same_interval_motion <- function(a,b) {
-  length(a)>1L && length(a)==length(b) &&
-    identical(as.integer(diff(a)),as.integer(diff(b)))
+.parallel_theme <- function(a,b,rows_a=seq_along(a$pitch),rows_b=seq_along(b$pitch)) {
+  if(length(rows_a)<2L || length(rows_a)!=length(rows_b)) return(FALSE)
+  difference <- a$pitch[rows_a]-b$pitch[rows_b]
+  # Unison and octave doublings are already checked separately.
+  difference[1L]%%12L!=0L && all(difference==difference[1L]) &&
+    all(abs(a$onset[rows_a]-b$onset[rows_b])<=1e-8) &&
+    all(abs(a$duration[rows_a]-b$duration[rows_b])<=1e-8)
 }
 
 kaanoni_evaluate <- function(n, o) .evaluate(n,o)
@@ -265,9 +269,9 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   }
   if(length(ordered)>1L) for(pair in combn(seq_along(ordered),2,simplify=FALSE)) {
     a <- ordered[[pair[1]]]; b <- ordered[[pair[2]]]
-    if(!pair_only && isTRUE(o$forbid_same_motion) && .same_interval_motion(pitch[a],pitch[b]))
+    if(!pair_only && isTRUE(o$forbid_same_motion) && .parallel_theme(n,n,a,b))
       add('same_motion',min(on[c(a,b)]),max(en[c(a,b)]),c(voice[a[1]],voice[b[1]]),
-        sort(c(a,b)),'Sama suunnattu intervallijono')
+        sort(c(a,b)),'Sama teema soi samanaikaisesti eri sävelkorkeuksilta')
     if(.octave_match(on,duration,pitch,a,b)) add('doubling',min(on[a]),max(en[a]),
       c(voice[a[1]],voice[b[1]]),sort(c(a,b)),'Sama teema samanaikaisesti unisonossa tai oktaavissa')
   }
@@ -284,6 +288,9 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   counted_chords <- new.env(hash=TRUE,parent=emptyenv())
   allowed <- (0:11) %in% o$allowed_intervals
   thresholds <- timeline+1e-8
+  # Compact keys preserve the same note-pair identity across event boundaries.
+  pair_stride <- as.double(length(on))
+  compact_pairs <- pair_stride*(pair_stride+1)<=.Machine$integer.max
   pair_rows <- NULL
   events <- seq_along(timeline)
   # Search variants arrive as two blocks in onset order. On the monophonic
@@ -300,6 +307,37 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
       pair_rows <- active
       events <- which(active[[1L]]>0L & active[[2L]]>0L & events<length(times))
     }
+  }
+  fast_pair <- !is.null(pair_rows) && (!interval_harmony ||
+    (!o$dissonances && !isTRUE(o$allow_weak_steps)))
+  if(fast_pair && length(events)) {
+    left <- pair_rows[[1L]][events]; right <- pair_rows[[2L]][events]
+    if(voice[left[1L]]>voice[right[1L]]) {
+      tmp <- left; left <- right; right <- tmp
+    }
+    p <- pitch[left]; q <- pitch[right]
+    intervals <- abs(q-p)%%12L
+    ends_at <- pmin(en[left],en[right])
+    vs <- voice[c(left[1L],right[1L])]
+    if(interval_harmony) for(i in which(!allowed[intervals+1L])) {
+      k <- events[i]
+      add('harmony',times[k],times[k+1L],vs,c(left[i],right[i]),paste0('interval=',intervals[i]))
+    }
+    if(o$forbid_crossing) for(i in which(p<q)) {
+      k <- events[i]
+      add('crossing',times[k],times[k+1L],vs,c(left[i],right[i]),'Aanten jarjestys rikkoutuu')
+    }
+    if(o$forbid_parallels && length(events)>1L) {
+      i <- seq.int(2L,length(events))
+      parallel <- i[times[events[i]]-ends_at[i-1L]<=gap_tolerance+1e-8 &
+        diff(p)*diff(q)>0 & intervals[i]==intervals[i-1L] & intervals[i] %in% c(0,7)]
+      for(i in parallel) {
+        k <- events[i]
+        add('parallel',times[k],times[k+1L],vs,c(left[i],right[i]),
+          'Rinnakkainen kvintti tai oktaavi (myos lyhyen artikulaatiokatkon yli)')
+      }
+    }
+    events <- integer()
   }
   if(is.null(pair_rows)) {
     starts <- order(on); ends <- order(en)
@@ -321,7 +359,8 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
       rows <- c(pair_rows[[1L]][k],pair_rows[[2L]][k])
     } else {
       if(started[k]>start_at) {
-        rows <- sort(c(rows,starts[seq.int(start_at+1L,started[k])]))
+        rows <- c(rows,starts[seq.int(start_at+1L,started[k])])
+        if(is.unsorted(rows)) rows <- sort.int(rows,method='radix')
         start_at <- started[k]
       }
       if(ended[k]>end_at) {
@@ -368,7 +407,11 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
         good_pairs <- good_pairs+ok
       }
       if(!rules) next
-      if(!pair_only) assign(paste(rows[a],rows[b],sep=','),TRUE,counted_pairs)
+      if(!pair_only) {
+        key <- if(compact_pairs) as.character(as.integer(rows[a]*pair_stride+rows[b]))
+          else paste(rows[a],rows[b],sep=',')
+        counted_pairs[[key]] <- TRUE
+      }
       if(interval_harmony && !ok && isTRUE(o$allow_weak_steps)) for(r in rs) {
         if(.weak_scale_note(on,en,pitch,r,weak_prev[r],weak_next[r],t,o$strong_beat_period,strong_times)) {
           ok <- TRUE
@@ -485,15 +528,20 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
 .repair <- function(n,o,deadline,resume=NULL,batch_nodes=Inf,initial=NULL) {
   n$key <- if(o$repair_mode=='strict') n$source else paste(n$voice,n$source,sep='/')
   keys <- unique(n$key); zero <- setNames(rep(0,length(keys)),keys)
-  build <- function(d) { a <- n; a$pitch <- a$base+(if(o$repair_mode=='strict') a$sign else 1)*d[a$key]; a }
+  key_index <- match(n$key,keys)
+  direction <- if(o$repair_mode=='strict') n$sign else 1
+  pitches <- function(d) n$base+direction*d[key_index]
+  evaluation_notes <- as.list(n[c('onset','duration','pitch','voice')])
   limit <- if(is.null(o$onset_classes)) o$max_harmony_errors else o$max_onset_errors
   score <- function(e,d) c(e$hard,max(0,e$harmony-limit),sum(d!=0),sum(abs(d)),max(abs(d)))
-  evaluate_repair <- function(a) {
+  anchor_rows <- if(!is.null(o$onset_classes))
+    lapply(2:4,function(v) which(n$voice %in% c(1L,v)))
+  evaluate_repair <- function(pitch) {
+    a <- evaluation_notes
+    a$pitch <- pitch
     e <- kaanoni_evaluate(a,o)
-    if(is.null(o$onset_classes)) return(e)
-    for(v in 2:4) {
-      rows <- which(a$voice %in% c(1L,v))
-      pair <- .evaluate(a[rows,,drop=FALSE],o,pair_only=TRUE)
+    for(rows in anchor_rows) {
+      pair <- .evaluate(lapply(a,`[`,rows),o,pair_only=TRUE)
       if(pair$hard>0 || pair$harmony>o$max_harmony_errors) {
         err <- pair$errors[1L,,drop=FALSE]
         err$type <- 'anchor_pair'
@@ -505,7 +553,7 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
     }
     e
   }
-  if(is.null(initial)) initial <- if(is.null(resume)) evaluate_repair(n) else resume$initial
+  if(is.null(initial)) initial <- if(is.null(resume)) evaluate_repair(n$pitch) else resume$initial
   if(is.null(resume)) {
     d <- zero; ev <- initial
       queue <- new.env(parent=emptyenv(),hash=TRUE)
@@ -561,16 +609,19 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
   while(size && visited<o$repair_nodes && visited<batch_end && proc.time()[3]<deadline) {
     state <- pop()
     visited <- visited+1L; d <- state$d; ev <- state$e
-    if(ev$valid) return(list(notes=build(d),evaluation=ev,delta=d,nodes=visited,status='found_heuristic'))
+    if(ev$valid) {
+      n$pitch <- pitches(d)
+      return(list(notes=n,evaluation=ev,delta=d,nodes=visited,status='found_heuristic'))
+    }
     offender <- unique(as.integer(unlist(strsplit(ev$errors$notes,',',fixed=TRUE))))
     if(!length(offender)) break
-    for(key in unique(n$key[offender])) for(step in c(-1,1)) {
+    for(key in unique(key_index[offender])) for(step in c(-1,1)) {
       nextd <- d; nextd[key] <- nextd[key]+step
       if(abs(nextd[key])>o$max_shift || sum(nextd!=0)>o$max_changes) next
       hash <- paste(nextd,collapse=','); if(exists(hash,seen,inherits=FALSE)) next
-      assign(hash,TRUE,seen); a <- build(nextd)
-      if(any(a$pitch<0 | a$pitch>127)) next
-      push(nextd,evaluate_repair(a))
+      assign(hash,TRUE,seen); pitch <- pitches(nextd)
+      if(any(pitch<0 | pitch>127)) next
+      push(nextd,evaluate_repair(pitch))
     }
   }
   list(notes=n,evaluation=initial,delta=zero,nodes=visited,
@@ -580,20 +631,21 @@ kaanoni_evaluate <- function(n, o) .evaluate(n,o)
 }
 
 # Leksikografinen hyvyysjarjestys: jokainen aiempi kriteeri ratkaisee ennen seuraavaa.
+.rank_order <- function(harmony,changed,movement,consonance,overlap,boundary,ranking) {
+  consonance[!is.finite(consonance)] <- -Inf
+  switch(ranking,
+    balanced=order(harmony,changed,movement,-consonance,-overlap,boundary),
+    consonance=order(harmony,-consonance,changed,movement,-overlap,boundary),
+    overlap=order(harmony,-overlap,changed,movement,-consonance,boundary))
+}
+
 kaanoni_rank <- function(results,ranking='balanced') {
   ranking <- match.arg(ranking,c('balanced','consonance','overlap'))
   if(!length(results)) return(results)
-  key <- function(x) {
-    consonance <- if(is.finite(x$consonance)) x$consonance else -Inf
-    overlap <- if(is.null(x$evaluation$overlap)) 0 else x$evaluation$overlap
-    switch(ranking,
-      balanced=c(x$evaluation$harmony,x$changed_sources,x$movement,-consonance,-overlap),
-      consonance=c(x$evaluation$harmony,-consonance,x$changed_sources,x$movement,-overlap),
-      overlap=c(x$evaluation$harmony,-overlap,x$changed_sources,x$movement,-consonance))
-  }
-  keys <- do.call(rbind,lapply(results,function(x) c(key(x),
-    if(is.null(x$boundary_movement)) 0 else x$boundary_movement)))
-  results[do.call(order,as.data.frame(keys))]
+  keys <- vapply(results,function(x) c(x$evaluation$harmony,x$changed_sources,x$movement,
+    x$consonance,if(is.null(x$evaluation$overlap)) 0 else x$evaluation$overlap,
+    if(is.null(x$boundary_movement)) 0 else x$boundary_movement),numeric(6))
+  results[.rank_order(keys[1L,],keys[2L,],keys[3L,],keys[4L,],keys[5L,],keys[6L,],ranking)]
 }
 
 # Sama soiva ratkaisu voi syntyä eri ääninumeroilla tai alkuhiljaisuudella.
@@ -630,8 +682,10 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
     pair_tested <- checkpoint$pair_tested
     pair_accepted <- checkpoint$pair_accepted
   }
-  pair_total <- length(themes)*length(o$forms)*length(o$factors)*length(o$delays)*
-    length(o$transpositions)*(if(o$mode=='counterpoint') length(themes) else 1L)
+  forms <- unique(o$forms); factors <- unique(o$factors)
+  delays <- unique(o$delays); transpositions <- unique(o$transpositions)
+  pair_total <- length(themes)*length(forms)*length(factors)*length(delays)*
+    length(transpositions)*(if(o$mode=='counterpoint') length(themes) else 1L)
   search_voice <- 0L
   track_pairs <- o$voices==4L && (!o$repair || !is.null(o$onset_classes))
   emit_progress <- function(stage,force=FALSE,now=NULL) {
@@ -670,16 +724,16 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
       consonance=ev$consonance,status=status)
   }
   # Muunnokset muodostetaan laiskasti kerran kutakin aanipaikkaa varten.
-  grid <- expand.grid(p=o$transpositions,d=o$delays,a=o$factors,f=o$forms,
-    t=seq_along(themes),KEEP.OUT.ATTRS=FALSE,stringsAsFactors=FALSE)
+  grid <- if(is.null(checkpoint)) expand.grid(p=transpositions,d=delays,a=factors,f=forms,
+    t=seq_along(themes),KEEP.OUT.ATTRS=FALSE,stringsAsFactors=FALSE) else checkpoint$grid
   # Pysaytettava haku kokeilee ensin alkuperaisia, lahella olevia muunnoksia.
-  if(isTRUE(o$stop_after_results)) grid <- grid[with(grid,
+  if(is.null(checkpoint) && isTRUE(o$stop_after_results)) grid <- grid[with(grid,
     order(match(f,c('O','I','R','RI')),abs(log(a)),d,abs(p))),,drop=FALSE]
-  if(!is.null(checkpoint)) grid <- checkpoint$grid
   # Inversion and transposition change pitches only. Match numeric values
   # before forming the key so close but distinct delays remain distinct.
   timing_keys <- with(grid,paste(t,f %in% c('R','RI'),match(a,unique(a)),match(d,unique(d)),sep='/'))
-  variants <- if(is.null(checkpoint)) new.env(hash=TRUE,parent=emptyenv()) else checkpoint$variants
+  variants <- if(is.null(checkpoint)) replicate(o$voices,
+    new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE) else checkpoint$variants
   # Separate roots retain their own metric rules. Sparse buckets avoid
   # allocating a variant-by-variant matrix for every pair of voice positions.
   pair_stride <- as.double(nrow(grid))
@@ -695,7 +749,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   anchor_index <- if(!anchor_pairs) NULL else if(!is.null(checkpoint$anchor_index))
     checkpoint$anchor_index else replicate(length(themes),
       new.env(hash=TRUE,parent=emptyenv()),simplify=FALSE)
-  variant_keys <- if(anchor_pairs) as.character(seq_len(nrow(grid)))
+  variant_keys <- as.character(seq_len(nrow(grid)))
   range_keys <- if(anchor_pairs) do.call(rbind,o$ranges)
   same_ranges <- if(anchor_pairs) vapply(seq_len(o$voices),function(v)
     which(range_keys[,1L]==range_keys[v,1L] & range_keys[,2L]==range_keys[v,2L])[1L],
@@ -726,14 +780,16 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
   stopped_results <- FALSE
   enough <- function() isTRUE(o$stop_after_results) && length(results)>=o$max_results
   get_variant <- function(id,voice) {
-    key <- paste(voice,id,sep='/')
-    if(exists(key,variants,inherits=FALSE)) {
+    bucket <- variants[[voice]]
+    key <- variant_keys[id]
+    cached <- bucket[[key]]
+    if(!is.null(cached)) {
       variant_hits <<- variant_hits+1L
-      return(get(key,variants,inherits=FALSE))
+      return(cached)
     }
-    g <- grid[id,]
-    x <- .variation(themes[[g$t]],g$f,g$a,g$d,g$p,voice)
-    assign(key,x,variants); x
+    x <- .variation(themes[[grid$t[id]]],grid$f[id],grid$a[id],grid$d[id],grid$p[id],voice)
+    bucket[[key]] <- x
+    x
   }
   # Pino sailyttaa tahanastisten aanten yhteiset soivat jaksot.
   intersect_playing <- function(on,off,x) {
@@ -988,8 +1044,7 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
           }
         }
         x <- get_variant(id,voice)
-        if(isTRUE(o$forbid_same_motion) && any(vapply(frame$parts,function(part)
-          .same_interval_motion(x$pitch,part$pitch),logical(1)))) {
+        if(isTRUE(o$forbid_same_motion) && any(vapply(frame$parts,.parallel_theme,logical(1),b=x))) {
           reject('same_motion',id,voice)
           next
         }
@@ -1025,13 +1080,17 @@ kaanoni_generate <- function(themes, options=kaanoni_options(), progress=NULL)
         if(voice==o$voices) {
           tested <- tested+1L
           # Lopullinen tarkistus on aina sama kaikissa hakutavoissa.
-          combined <- do.call(rbind,c(frame$parts,list(x)))
-          ev <- kaanoni_evaluate(combined,o)
+          parts <- c(frame$parts,list(x))
+          notes <- list(onset=unlist(lapply(parts,`[[`,'onset'),use.names=FALSE),
+            duration=unlist(lapply(parts,`[[`,'duration'),use.names=FALSE),
+            pitch=unlist(lapply(parts,`[[`,'pitch'),use.names=FALSE),
+            voice=unlist(lapply(parts,`[[`,'voice'),use.names=FALSE))
+          ev <- kaanoni_evaluate(notes,o)
           if(ev$sonority_count<o$min_sonorities) {reject('sonority',id,voice);next}
           if(ev$valid) {
-            add_result(combined,ev,numeric(),build_settings(root,c(frame$ids[-1L],id)),'unchanged')
+            add_result(do.call(rbind,parts),ev,numeric(),build_settings(root,c(frame$ids[-1L],id)),'unchanged')
           } else if(o$repair) {
-            pending[[length(pending)+1L]] <- list(notes=combined,evaluation=ev,
+            pending[[length(pending)+1L]] <- list(notes=do.call(rbind,parts),evaluation=ev,
               settings=build_settings(root,c(frame$ids[-1L],id)),meter=o$meter,resume=NULL)
           } else {
             hard_rows <- which(!ev$errors$type %in% c('harmony','set','onset_set'))
@@ -1263,27 +1322,26 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
       c(r$evaluation$harmony,overlap,r$changed_sources,r$movement,consonance*overlap)
     },numeric(5))
     totals <- path_totals(pools[[1]])
-    last_pitch <- lapply(pools[[1]],edge_pitch,last=TRUE)
+    last_pitch <- vapply(pools[[1]],edge_pitch,numeric(2),last=TRUE)
     boundary <- numeric(length(paths))
     if(length(pools)>1) for(i in 2:length(pools)) {
       parent <- rep(seq_along(paths),each=length(pools[[i]]))
       choice <- rep(seq_along(pools[[i]]),times=length(paths))
-      next_first <- lapply(pools[[i]],edge_pitch)
-      next_last <- lapply(pools[[i]],edge_pitch,last=TRUE)
+      next_first <- vapply(pools[[i]],edge_pitch,numeric(2))
+      next_last <- vapply(pools[[i]],edge_pitch,numeric(2),last=TRUE)
       next_totals <- totals[,parent,drop=FALSE]+path_totals(pools[[i]])[,choice,drop=FALSE]
-      scores <- lapply(seq_along(parent),function(k) {
-        score <- next_totals[,k]
-        list(index=k,evaluation=list(harmony=score[1],overlap=score[2]),
-          changed_sources=score[3],movement=score[4],
-          consonance=if(score[2]>0) score[5]/score[2] else 0,
-          boundary_movement=boundary[parent[k]]+sum(abs(last_pitch[[parent[k]]]-next_first[[choice[k]]])))
-      })
-      best <- head(kaanoni_rank(scores,options$ranking),options$max_results)
-      keep <- vapply(best,function(x)x$index,integer(1))
+      movement <- abs(last_pitch[,parent,drop=FALSE]-next_first[,choice,drop=FALSE])
+      next_boundary <- boundary[parent]+colSums(movement)
+      overlap <- next_totals[2L,]
+      consonance <- numeric(length(overlap))
+      sounding <- overlap>0
+      consonance[sounding] <- next_totals[5L,sounding]/overlap[sounding]
+      keep <- head(.rank_order(next_totals[1L,],next_totals[3L,],next_totals[4L,],
+        consonance,overlap,next_boundary,options$ranking),options$max_results)
       paths <- lapply(keep,function(k)c(paths[[parent[k]]],list(pools[[i]][[choice[k]]])))
       totals <- next_totals[,keep,drop=FALSE]
-      boundary <- vapply(best,function(x)x$boundary_movement,numeric(1))
-      last_pitch <- next_last[choice[keep]]
+      boundary <- next_boundary[keep]
+      last_pitch <- next_last[,choice[keep],drop=FALSE]
     }
     all <- kaanoni_rank(c(all,lapply(paths,function(path)combine(path,p))),options$ranking)
     hashes <- vapply(all,function(x) .solution_key(x$notes),character(1))
@@ -1313,7 +1371,7 @@ kaanoni_phrase_chain <- function(input,bars=5,options=kaanoni_options(),progress
       if(termination!='complete') 'search_limit' else 'phrase_search_complete',phrase_count=length(themes),phrase_bars=bars,same_transposition=same_transposition),class='kaanoni_result')
 }
 
-.kaanoni_rejection_labels <- c(same_motion='Sama intervalliliike',same_theme='Sama lähtöteema',
+.kaanoni_rejection_labels <- c(same_motion='Sama teema samanaikaisesti eri korkeuksilta',same_theme='Sama lähtöteema',
     doubling='Unisono- tai oktaavikaksinnus',range='Aanialan ylitys',
     overlap='Liian lyhyt yhteissointi',parallel='Rinnakkaiset kvintit tai oktaavit',
     crossing='Aanten risteaminen',leap='Liian suuri melodinen hyppy',

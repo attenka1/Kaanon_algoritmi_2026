@@ -102,17 +102,22 @@ for(melody in list(c(59,61),c(61,59))) {
   stopifnot(kaanoni_evaluate(passing,o)$valid)
 }
 
-# Equal signed interval sequences conflict even with different pitches and rhythm.
+# The same shape conflicts only when its rhythm and start coincide.
 motion_theme <- kaanoni_themes(kaanoni_input(kaanoni_notes(0:2,rep(1,3),c(60,64,67))))
-o <- kaanoni_options(forms='I',factors=.5,delays=1,transpositions=7,
+o <- kaanoni_options(forms='I',factors=c(1,.5),delays=c(0,.5),transpositions=7,
   forbid_parallels=FALSE,max_harmony_errors=100,seconds=3,forbid_same_motion=TRUE)
 a <- kaanoni_generate(motion_theme,o)
-stopifnot(a$diagnostics$counts['same_motion']==1L,length(a$results)==1L,
-          a$results[[1L]]$settings$form[2L]=='I')
+second <- do.call(rbind,lapply(a$results,function(r)r$settings[2L,]))
+stopifnot(a$diagnostics$counts['same_motion']==1L,
+          any(second$form=='O' & second$factor==1 & second$delay==.5),
+          any(second$form=='O' & second$factor==.5 & second$delay==0),
+          any(second$form=='I' & second$factor==1 & second$delay==0))
 o$repair <- TRUE
-equal_motion <- kaanoni_notes(c(0:2,1.5+(0:2)/2),c(rep(1,3),rep(.5,3)),
+parallel_theme <- kaanoni_notes(rep(0:2,2),rep(1,6),
   c(60,64,67,67,71,74),rep(1:2,each=3))
-stopifnot(any(kaanoni_evaluate(equal_motion,o)$errors$type=='same_motion'))
+stopifnot(any(kaanoni_evaluate(parallel_theme,o)$errors$type=='same_motion'))
+parallel_theme$onset[parallel_theme$voice==2L] <- (0:2)+.5
+stopifnot(!any(kaanoni_evaluate(parallel_theme,o)$errors$type=='same_motion'))
 
 four_themes <- kaanoni_themes(kaanoni_input(kaanoni_notes(c(0,4,8,12),rep(1,4),c(60,64,67,69))),bars=1)
 o <- kaanoni_options(voices=4,mode='counterpoint',delays=0,transpositions=c(0,4),

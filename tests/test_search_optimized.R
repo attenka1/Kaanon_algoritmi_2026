@@ -47,10 +47,19 @@ for(sets in list(NULL,c(kaanoni_pc_key(c(60,64)),kaanoni_pc_key(60)))) {
 for(d in c(0.5,1.25)) {
   pair <- list(onset=c(0,.5,1,.25,.75,1.25),duration=rep(d,6),
     pitch=c(67L,69L,71L,60L,62L,64L),voice=rep(2:3,each=3))
-  o <- kaanoni_options(voices=3,allow_weak_steps=TRUE)
-  stopifnot(identical(.evaluate(pair,o,pair_only=TRUE),
-    .evaluate(pair,o,pair_only=TRUE,left_count=3L)))
+  for(weak in c(FALSE,TRUE)) for(hard in c(FALSE,TRUE)) {
+    o <- kaanoni_options(voices=3,allow_weak_steps=weak,forbid_crossing=TRUE)
+    stopifnot(identical(.evaluate(pair,o,pair_only=TRUE,hard_only=hard),
+      .evaluate(pair,o,pair_only=TRUE,left_count=3L,hard_only=hard)))
+  }
 }
+# Repeated parameter values are redundant, while different transpositions
+# at the same onset remain separate candidates.
+o <- kaanoni_options(delays=c(0,0,1),factors=c(1,1),transpositions=c(0,7,7),
+  forbid_parallels=FALSE,seconds=3)
+r <- kaanoni_generate(t,o)
+ref <- kaanoni_generate(t,modifyList(o,list(delays=0:1,factors=1,transpositions=c(0,7))))
+stopifnot(r$stats$expanded==4L,identical(r$results,ref$results))
 # Aikakarsinta ja nopean haun erillinen lopetustila.
 o <- kaanoni_options(voices=3,delays=c(1,2,20),transpositions=c(0,12),
   forbid_parallels=FALSE,stop_after_results=TRUE,max_results=1,seconds=3)
