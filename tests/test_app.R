@@ -82,10 +82,13 @@ shiny::testServer(server, {
   stopifnot(r$status=='counterpoint_chain_complete',r$chain$longest==3L)
   session$setInputs(selected='1')
   stopifnot(selected()$segment_count==3L,grepl('Ketjuhaussa',output$status,fixed=TRUE))
+  session$setInputs(extend_bank=1)
+  stopifnot(length(active_bank()$results)>=length(bank$results),
+    identical(bank_result()$results,bank$results))
   session$setInputs(chain_direction='decreasing',build_chain=2)
   stopifnot(result()$chain$showing_singles,result()$chain$direction=='decreasing')
   session$setInputs(show_chain_bank=1)
-  stopifnot(identical(result()$results,bank$results))
+  stopifnot(identical(result()$results,active_bank()$results))
 })
 unlink(folder,recursive=TRUE)
 

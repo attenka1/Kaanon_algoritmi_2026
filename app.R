@@ -19,6 +19,7 @@ kaanoni_ui <- function() {
       numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
         saved$chain_per_transition,min=1,step=1),
       actionButton('build_chain','Ketjuta pankin ratkaisut'),
+      actionButton('extend_bank','Etsi jatkonelikot'),
       actionButton('show_chain_bank','Näytä ratkaisupankki')),
     conditionalPanel('!input.counterpoint_chain',
       checkboxInput('phrase_chain','Säkeet peräkkäisinä kaksiäänisinä kaanoneina',saved$phrase_chain)),
@@ -292,13 +293,52 @@ server <- function(input,output,session) {
     r
   })
   chain_view <- reactiveVal(NULL)
+  extra_bank <- reactiveVal(NULL)
+  active_bank <- reactive({
+    extra <- extra_bank()
+    if(!is.null(extra) && identical(extra$run,input$run)) extra$bank else bank_result()
+  })
   observeEvent(input$show_chain_bank,chain_view(NULL))
+  observeEvent(input$extend_bank,{
+    view <- chain_view()
+    if(is.null(view) || !identical(view$run,input$run) || view$result$chain$longest<2L) {
+      showNotification('Muodosta ensin vähintään kahden jakson ketju.',type='message')
+      return()
+    }
+    bank <- active_bank()
+    targets <- unique(vapply(view$result$results,`[[`,character(1),'ending'))
+    o <- bank$options
+    o$seconds <- input$seconds
+    added <- withProgress(message='Haetaan nelikoita ketjujen lopetusvarianteista',value=0,{
+      kaanoni_generate(bank$chain_themes,o,opening_variants=TRUE,opening_targets=targets,
+        progress=function(p) setProgress(value=p$budget_fraction,
+          detail=sprintf('Aloitus %d/%d · nelikkoja %d',p$theme,p$themes,p$found)))
+    })
+    if(!length(added$results)) {
+      showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
+      return()
+    }
+    combined <- c(bank$results,added$results)
+    keys <- vapply(combined,function(r) paste(
+      paste(as.matrix(r$settings),collapse='/'),paste(r$notes$pitch,collapse=','),sep='|'),character(1))
+    added_count <- sum(!duplicated(keys)[seq_along(added$results)+length(bank$results)])
+    if(!added_count) {
+      showNotification('Löydetyt jatkonelikot olivat jo pankissa.',type='message')
+      return()
+    }
+    bank$results <- kaanoni_rank(combined[!duplicated(keys)],o$ranking)
+    bank$found_total <- bank$found_total+added_count
+    bank$tested <- bank$tested+added$tested
+    extra_bank(list(run=input$run,bank=bank))
+    chain_view(NULL)
+    showNotification(sprintf('Pankkiin lisättiin %d jatkonelikkoa. Ketjuta pankki uudelleen.',added_count))
+  })
   observeEvent(input$build_chain,{
     if(!isTruthy(input$run)) {
       showNotification('Muodosta ensin neliääninen ratkaisupankki.',type='message')
       return()
     }
-    bank <- bank_result()
+    bank <- active_bank()
     if(is.null(bank$chain_themes) || !length(bank$results)) {
       showNotification('Muodosta ensin ratkaisupankki, jossa on neliäänisiä ratkaisuja.',type='message')
       return()
@@ -322,7 +362,7 @@ server <- function(input,output,session) {
     chain_view(list(run=input$run,result=chain))
   })
   result <- reactive({
-    bank <- bank_result()
+    bank <- active_bank()
     view <- chain_view()
     if(!is.null(view) && identical(view$run,input$run)) view$result else bank
   })

@@ -47,12 +47,12 @@ first$result$notes$segment <- 1L
 first$result$settings$segment <- 1L
 first$result$settings$segment_start <- 0
 path <- list(result=first$result,exit=first$exit,last=first$last,end=first$end,
-  segments=1L,meter=themes[[1L]]$measures)
-next_piece <- make_piece(c(4,1:3))
-next_piece$entry$pitch <- next_piece$entry$pitch-1L
-next_piece$result$notes$pitch <- next_piece$result$notes$pitch-1L
-next_piece$result$notes$base <- next_piece$result$notes$base-1L
-next_piece$result$settings$transposition <- -1L
+  segments=1L,meter=themes[[1L]]$measures,ends=first$ends,last_pitch=first$last_pitch)
+shifted <- make_piece(c(4,1:3))$result
+shifted$notes$pitch <- shifted$notes$pitch-1L
+shifted$notes$base <- shifted$notes$base-1L
+shifted$settings$transposition <- -1L
+next_piece <- .counterpoint_piece(shifted)
 deadline <- proc.time()[3]+10
 joined <- .join_counterpoint(path,next_piece,options,deadline)
 stopifnot(!is.null(joined),all(tail(joined[[1L]]$result$settings$transposition,4L)==0))
@@ -65,6 +65,7 @@ stopifnot(is.null(.join_counterpoint(path,next_piece,bad_range,deadline)))
 occupied <- path
 rows <- occupied$result$notes$voice!=4L & occupied$result$notes$onset==3L
 occupied$result$notes$duration[rows] <- 6
+occupied$ends[1:3] <- 9
 stopifnot(is.null(.join_counterpoint(occupied,next_piece,options,deadline)))
 
 opening_options <- kaanoni_options(voices=2,mode='counterpoint',forms='RI',factors=c(1,2),
@@ -76,6 +77,11 @@ stopifnot(varied$status=='exhaustive',
   identical(head(varied$stats$roots_visited,4L),1:4),
   identical(head(varied$stats$opening_phases,2L),c('originals','continuations')),
   any(grepl(' / RI / 2x$',varied$stats$continuation_openings)))
+targeted <- kaanoni_generate(themes,opening_options,opening_variants=TRUE,
+  opening_targets='T3 / RI / 2x')
+stopifnot(targeted$status=='exhaustive',length(targeted$results)>0L,
+  identical(targeted$stats$roots_visited,1L),
+  identical(unique(vapply(targeted$results,`[[`,character(1),'opening')),'T3 / RI / 2x'))
 normal <- kaanoni_generate(themes,opening_options)
 stopifnot(all(vapply(normal$results,function(r) r$settings$form[1L]=='O' &&
   r$settings$factor[1L]==1,logical(1))))
@@ -89,6 +95,9 @@ bridge <- kaanoni_counterpoint_chain(themes,options,segments=2,bank=bridge_bank)
 stopifnot(bridge$status=='counterpoint_chain_complete',bridge$chain$theme_matches==1L,
   any(bridge$chain$coverage$from=='T4 / RI / 2x'),
   any(bridge$chain$coverage$to=='T4 / RI / 2x'))
+partial <- kaanoni_counterpoint_chain(themes,options,segments=4,bank=bridge_bank)
+stopifnot(partial$status=='counterpoint_chain_partial',partial$chain$structural_max==2L,
+  all(vapply(partial$results,`[[`,character(1),'ending')=='T3 / O / 2x'))
 
 no_bank <- kaanoni_counterpoint_chain(themes,modifyList(options,list(delays=0)),segments=2)
 stopifnot(no_bank$status=='counterpoint_chain_no_join',no_bank$chain$bank_size==0L,
