@@ -33,7 +33,7 @@ def table(path):
         return list(csv.DictReader(f))
 
 
-def save_input(folder, notes, measures, end):
+def save_input(folder, notes, measures, end, midi_ppq=None):
     if not notes:
         raise ValueError('No notes in input')
     with open(folder/'notes.csv', 'w', newline='') as f:
@@ -41,6 +41,8 @@ def save_input(folder, notes, measures, end):
     with open(folder/'measures.csv', 'w', newline='') as f:
         w = csv.writer(f); w.writerow(['start','length','numerator','denominator']); w.writerows(measures)
     (folder/'end.txt').write_text(str(end)+'\n')
+    if midi_ppq is not None:
+        (folder/'midi_ppq.txt').write_text(str(midi_ppq)+'\n')
 
 
 def vlq(data, pos):
@@ -58,6 +60,7 @@ def midi_read(path):
     size = struct.unpack('>I', data[4:8])[0]
     fmt, count, division = struct.unpack('>HHH', data[8:14])
     if fmt == 2 or division & 0x8000: raise ValueError('MIDI format 2 / SMPTE is not supported')
+    if not division: raise ValueError('MIDI tick resolution is zero')
     pos = 8+size; notes = []; meters = {0:(4,4)}; end = 0
     for track in range(count):
         if data[pos:pos+4] != b'MTrk': raise ValueError('Missing MIDI track')
@@ -106,7 +109,7 @@ def midi_read(path):
         upcoming = [t for t in meter_times if t > start+1e-8]
         if upcoming and upcoming[0] < start+length-1e-8: length = upcoming[0]-start
         measures.append((start,length,num,den)); start += length
-    return notes,measures,max(end,start)
+    return notes,measures,max(end,start),division
 
 
 def xml_read(path):

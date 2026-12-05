@@ -5,8 +5,10 @@
 .Ruserdata
 __pycache__/
 *.pyc
-kaanoni-asetukset.json
-.kaanoni-chordchain-settings.rds
+kaanon-asetukset.json
+.kaanon-chordchain-settings.rds
+kaanon[i]-asetukset.json
+.kaanon[i]-chordchain-settings.rds
 output/
 examples/*.rds
 examples/*.txt

@@ -1,13 +1,15 @@
 library(shiny)
-source('R/kaanoni.R')
+source('R/kaanon.R')
 source('R/settings.R')
 source('R/chord_chain.R')
-app_title <- 'Kaanoniketju 1.0B'
-kaanoni_ui <- function() {
-  saved <- kaanoni_load_settings()
+app_title <- 'Kaanonketju 1.0B'
+kaanon_ui <- function() {
+  saved <- kaanon_load_settings()
+  factor_ids <- names(kaanon_rhythm_factors())
   sidebarLayout(sidebarPanel(
     fileInput('file','MIDI tai MusicXML',accept=c('.mid','.midi','.xml','.musicxml','.mxl')),
     actionButton('run','Muodosta ratkaisut',class='btn-primary'),
+    actionButton('stop_search','Pysäytä generointi'),
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
     checkboxInput('counterpoint_chain','Neliääninen kontrapunktiketju',saved$counterpoint_chain),
     conditionalPanel('input.counterpoint_chain',
@@ -35,13 +37,17 @@ kaanoni_ui <- function() {
     conditionalPanel('!input.phrase_chain || input.counterpoint_chain',
     checkboxInput('single','Koko melodia yhtenä teemana',saved$single),
     conditionalPanel('!input.single',numericInput('bars','Tahteja teemajaksossa',saved$bars,min=1,step=1)),
+    checkboxInput('random_theme_order','Arvo haun alun teemajärjestys',saved$random_theme_order),
+    checkboxInput('random_pair_order','Arvo pariehdokkaiden kokeilujärjestys',saved$random_pair_order),
     conditionalPanel('!input.counterpoint_chain',
     selectInput('mode','Haku',c('Kaanon'='canon','Eri teemojen kontrapunkti'='counterpoint'),selected=saved$mode),
     selectInput('voices','Äänimäärä',2:4,selected=saved$voices)),
     helpText('Äänimäärä tarkoittaa erillisiä teemoja: samanaikainen unisono- tai oktaavikaksinnus ei täytä lisä-äänen paikkaa.'),
     ),
     checkboxGroupInput('forms','Teemavariaatiot (O on aina mukana)',c('I','R','RI'),selected=saved$forms),
-    checkboxGroupInput('factors','Rytmikertoimet',c('1/2'='0.5','1'='1','2'='2'),selected=saved$factors),
+    checkboxGroupInput('factors','Rytmikertoimet',
+      setNames(factor_ids,sub('0.5','1/2',factor_ids,fixed=TRUE)),
+      selected=saved$factors),
     numericInput('delay_min','Pienin sisääntuloviive (neljasosia)',saved$delay_min,min=0,step=0.25),
     numericInput('delay_max','Suurin sisääntuloviive',saved$delay_max,min=0,step=0.25),
     numericInput('delay_step','Viiveiden askel',saved$delay_step,min=0.01,step=0.25),
@@ -49,6 +55,9 @@ kaanoni_ui <- function() {
     numericInput('low','Äänialan alaraja (MIDI)',saved$low,min=0,max=127),
     numericInput('high','Äänialan yläraja (MIDI)',saved$high,min=0,max=127),
     numericInput('overlap','Kaikkien äänten vähimmäispäällekkäisyys (neljasosia)',saved$overlap,min=0),
+    numericInput('min_pair_notes','Yhteissoivia nuotteja vähintään kummassakin äänessä',
+      saved$min_pair_notes,min=0,step=1),
+    helpText('Raja tarkistetaan jokaiselle ääniparille. Nuotti lasketaan kerran, jos se soi osan kestostaan toisen äänen kanssa. 0 poistaa vaatimuksen.'),
     numericInput('min_sonorities','Yhteissointien vähimmäismäärä',saved$min_sonorities,min=0,step=1),
     conditionalPanel('input.counterpoint_chain || input.voices != 2',
       selectInput('sonority_mode','Yhteissointien laskutapa',
@@ -78,6 +87,9 @@ kaanoni_ui <- function() {
           textInput('onset_classes','Sallitut joukkoluokat (ID:t tai Forte-tunnukset)',saved$onset_classes),
           textOutput('onset_class_preview'),
           numericInput('onset_errors','Sallittuja yhteissointivirheitä nelikossa',saved$onset_errors,min=0,step=1),
+          selectInput('onset_tolerance_ticks','Alukkeiden toleranssi (MIDI-tikkiä)',
+            choices=0:3,selected=saved$onset_tolerance_ticks),
+          helpText('MIDI-syötteessä näin lähellä alkavat nuotit ryhmitellään yhteen aluketarkistuksessa. Toisto ja vienti käyttävät nuottien alkuperäistä ajoitusta.'),
           checkboxInput('onset_strong_only','Tarkista nelikon joukkoluokat vain vahvoilla iskuilla',saved$onset_strong_only),
           helpText('Vain samalla hetkellä alkavat nuotit muodostavat tarkistettavan joukon. Yhdestä kielletystä joukosta tulee yksi virhe.')))),
     checkboxInput('repair','Korjaa sävelkorkeuksia',saved$repair),
@@ -86,7 +98,9 @@ kaanoni_ui <- function() {
       numericInput('shift','Suurin sävelmuutos (puolisävelaskelia)',saved$shift,min=1),
       numericInput('changes','Enintään muutettuja lähdesäveliä',saved$changes,min=1),
       numericInput('nodes','Korjaushaun tiloja / ehdokas',saved$nodes,min=1)),
-    numericInput('seconds','Haun aikaraja (sekuntia)',saved$seconds,min=1,max=600),
+    checkboxInput('search_no_limit','Ei kokonaisaikarajaa',saved$search_no_limit),
+    conditionalPanel('!input.search_no_limit',
+      numericInput('seconds','Haun aikaraja (sekuntia)',saved$seconds,min=1,max=600)),
     numericInput('candidates','Enintään kokonaisia ehdokkaita',saved$candidates,min=1),
     numericInput('results','Näytä enintään parasta ratkaisua',saved$results,min=1),
     selectInput('ranking','Hyvyysjärjestyksen painotus',
@@ -103,7 +117,7 @@ kaanoni_ui <- function() {
   ),mainPanel(
     p('Aika-arvot mitataan neljasosina. MIDI-sävelkorkeus 60 = keski-C. Alkuperäinen syöte säilyy ennallaan.'),
     h4('Syöte'),verbatimTextOutput('input_summary'),
-    h4('Haun tulos'),p('Haun aikana mittari näyttää vaiheen, ajan, nykyisen lähtöteeman, tutkitut ehdokkaat ja ratkaisujen määrän. Palkki kuvaa käytettyä aikabudjettia, ei kaikkien vaihtoehtojen valmistumisprosenttia.'),p('Haku vuorottelee lähtöteemojen välillä ja etsii ensin ilman sävelkorjauksia toimivat vaihtoehdot. Korjausaika jaetaan sen jälkeen ehdokkaiden kesken. Aikaraja voi jättää haun kesken.'),verbatimTextOutput('status'),tableOutput('summary'),
+    h4('Haun tulos'),p('Haun aikana mittari näyttää vaiheen, ajan, nykyisen lähtöteeman, tutkitut ehdokkaat ja ratkaisujen määrän. Palkki näyttää käytetyn ajan osuuden, kun aikaraja on käytössä.'),p('Haku vuorottelee lähtöteemojen välillä ja etsii ensin ilman sävelkorjauksia toimivat vaihtoehdot. Korjausaika jaetaan sen jälkeen ehdokkaiden kesken. Aikaraja voi jättää haun kesken.'),verbatimTextOutput('status'),tableOutput('summary'),
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
     selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
@@ -142,8 +156,8 @@ kaanoni_ui <- function() {
   ))
 }
 ui <- function(request) {
-  key <- kaanoni_chord_chain_key(request$QUERY_STRING)
-  if(!is.null(key)) return(kaanoni_chord_chain_ui(key))
+  key <- kaanon_chord_chain_key(request$QUERY_STRING)
+  if(!is.null(key)) return(kaanon_chord_chain_ui(key))
   fluidPage(tags$head(tags$style(HTML('
     .shiny-progress-notification {
       display: flex;
@@ -162,13 +176,13 @@ ui <- function(request) {
     .shiny-progress-notification .progress-detail { white-space: pre-line; }
   '))),tags$script(src='canon-gm/spessasynth/chordchain-soundfont.min.js'),
     tags$script(src='canon-playback.js'),titlePanel(app_title),tabsetPanel(id='workflow',
-    tabPanel('1. Kaanoni',value='canon',kaanoni_ui()),
+    tabPanel('1. Kaanon',value='canon',kaanon_ui()),
     tabPanel('2. ChordChain',value='chord_chain',uiOutput('chord_chain_frame'))))
 }
 
 server <- function(input,output,session) {
   # Odota koko lomaketta ennen ensimmaista tallennusta. Tyhja forms/factors on sallittu.
-  setting_ids <- names(kaanoni_setting_defaults())
+  setting_ids <- names(kaanon_setting_defaults())
   scalar_ids <- setdiff(setting_ids,c('forms','factors'))
   last_settings <- NULL
   observe({
@@ -178,7 +192,7 @@ server <- function(input,output,session) {
     values$factors <- as.character(values$factors)
     if(identical(values,last_settings)) return()
     tryCatch({
-      kaanoni_save_settings(values)
+      kaanon_save_settings(values)
       last_settings <<- values
     },error=function(e) showNotification('Asetuksia ei voitu tallentaa levylle.',type='error'))
   },priority=100)
@@ -193,18 +207,19 @@ server <- function(input,output,session) {
     ext <- tools::file_ext(input$file$name); p <- tempfile(fileext=paste0('.',ext))
     on.exit(unlink(p)); file.copy(input$file$datapath,p)
     vs <- if(nzchar(trimws(input$source_voices))) parse_numbers(input$source_voices) else NULL
-    kaanoni_read(p,vs)
+    kaanon_read(p,vs)
   })
   output$input_summary <- renderPrint({
-    a <- loaded(); t <- kaanoni_themes(a,if(!isTRUE(input$counterpoint_chain) && isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
+    a <- loaded(); t <- kaanon_themes(a,if(!isTRUE(input$counterpoint_chain) && isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
     cat(nrow(a$notes),'nuottia;',length(t),'teemaa; aanet',paste(unique(a$notes$voice),collapse=', '),'\n')
+    if(!is.null(a$midi_ppq)) cat('MIDI-tikkejä neljäsosaa kohti:',a$midi_ppq,'\n')
     cat('Tahtilajit:',paste(unique(paste(a$measures$numerator,a$measures$denominator,sep='/')),collapse=', '),'\n')
     cat('Jaksojen pituudet:',paste(vapply(t,function(x)x$span,numeric(1)),collapse=', '),'neljasosaa\n')
   })
   onset_selection <- reactive({
     tryCatch({
-      theory <- kaanoni_onset_theory()
-      ids <- kaanoni_onset_class_ids(input$onset_classes,theory$fortes)
+      theory <- kaanon_onset_theory()
+      ids <- kaanon_onset_class_ids(input$onset_classes,theory$fortes)
       classes <- theory$fortes[ids]
       if(any(!classes %in% theory$lookup))
         stop('Nelikon alukkeissa voi olla enintään neljän sävelluokan joukkoja.')
@@ -218,7 +233,136 @@ server <- function(input,output,session) {
     if(inherits(choice,'error')) return(conditionMessage(choice))
     paste(paste(choice$ids,choice$classes,sep=' → '),collapse=' · ')
   })
-  bank_result <- eventReactive(input$run,{
+  search_seconds <- reactive(if(isTRUE(input$search_no_limit)) Inf else input$seconds)
+  search_time <- function(elapsed,seconds,label='Aika')
+    if(is.finite(seconds)) sprintf('%s %.0f / %.0f s',label,elapsed,seconds)
+    else sprintf('%s %.0f s',label,elapsed)
+
+  search_job <- reactiveVal(NULL)
+  bank_result <- reactiveVal(NULL)
+  generation_id <- reactiveVal(0L)
+
+  worker_exited <- function(job) {
+    pid_path <- file.path(job$folder,'pid.rds')
+    if(!file.exists(pid_path)) return(as.numeric(Sys.time()-job$started,units='secs')>15)
+    !isTRUE(tools::pskill(readRDS(pid_path),signal=0L))
+  }
+  launch_search <- function(method,args,message,on_progress,on_done) {
+    if(!is.null(search_job())) {
+      showNotification('Haku on jo käynnissä.',type='message')
+      return(invisible(FALSE))
+    }
+    folder <- tempfile('kaanon-search-')
+    dir.create(folder,mode='0700')
+    saveRDS(list(method=method,args=args),file.path(folder,'request.rds'))
+    runner <- file.path(R.home('bin'),'Rscript')
+    log <- file.path(folder,'worker.log')
+    started <- tryCatch(system2(runner,shQuote(c('--vanilla',file.path(.kaanon_root,'tools','search_worker.R'),
+      .kaanon_root,folder,Sys.getpid())),stdout=log,stderr=log,wait=FALSE),error=function(e) 127L)
+    if(started!=0L) {
+      unlink(folder,recursive=TRUE)
+      showNotification('Hakuprosessin käynnistys epäonnistui.',type='error')
+      return(invisible(FALSE))
+    }
+    bar <- shiny::Progress$new(session)
+    bar$set(value=0,message=message)
+    search_job(list(folder=folder,started=Sys.time(),progress=bar,
+      on_progress=on_progress,on_done=on_done))
+    invisible(TRUE)
+  }
+  observeEvent(input$stop_search,{
+    job <- search_job()
+    if(is.null(job) || file.exists(file.path(job$folder,'result.rds'))) return()
+    file.create(file.path(job$folder,'stop'))
+    job$progress$set(message='Pysäytetään hakua',detail='Kootaan tähän mennessä löytyneet tulokset.')
+  })
+  observe({
+    job <- search_job()
+    if(is.null(job)) return()
+    result_path <- file.path(job$folder,'result.rds')
+    if(file.exists(result_path) || worker_exited(job)) {
+      finished <- if(file.exists(result_path)) readRDS(result_path) else {
+        log <- file.path(job$folder,'worker.log')
+        details <- if(file.exists(log)) tail(readLines(log,warn=FALSE),3L) else character()
+        list(error=paste(c('Hakuprosessi päättyi ilman tulosta.',details),collapse=' '))
+      }
+      job$progress$close()
+      search_job(NULL)
+      unlink(job$folder,recursive=TRUE)
+      if(!is.null(finished$error)) showNotification(finished$error,type='error',duration=NULL)
+      else job$on_done(finished$result)
+      return()
+    }
+    progress_path <- file.path(job$folder,'progress.rds')
+    if(!file.exists(file.path(job$folder,'stop')) && file.exists(progress_path))
+      job$on_progress(readRDS(progress_path),job$progress)
+    invalidateLater(150,session)
+  })
+  session$onSessionEnded(function() {
+    job <- isolate(search_job())
+    if(is.null(job)) return()
+    file.create(file.path(job$folder,'stop'))
+    cleanup <- function() {
+      if(file.exists(file.path(job$folder,'result.rds')) || worker_exited(job))
+        unlink(job$folder,recursive=TRUE)
+      else later::later(cleanup,0.5)
+    }
+    later::later(cleanup,0.5)
+  })
+
+  format_direct_progress <- function(p,progress) {
+    message <- if(p$stage=='done') 'Ketjuhaku päättynyt'
+      else if(is.null(p$opening)) 'Etsitään ketjun ensimmäistä nelikkoa'
+      else paste('Etsitään jatkoa variantille',p$opening)
+    detail <- c(search_time(p$elapsed,p$seconds),
+      sprintf('Jaksoja %d / %d',p$chain_segments,p$target),
+      sprintf('Pareja testattu %d',p$pair_tested),
+      sprintf('Kokonaisia ehdokkaita %d',p$tested),
+      sprintf('Tässä haussa hyväksyttyjä vaihtoehtoja %d',p$found))
+    progress$set(value=if(p$stage=='done') 1 else min(.99,p$budget_fraction),
+      message=message,detail=paste(detail,collapse='\n'))
+  }
+
+  format_search_progress <- function(p,progress) {
+    stages <- c(counterpoint_bank='Neliäänisten ratkaisujen keruu',counterpoint_join='Neliäänisten jaksojen liittäminen',
+      phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekohtainen kaanonhaku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
+      repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
+    time <- search_time(p$elapsed,p$seconds)
+    message <- unname(stages[p$stage])
+    pairs <- NULL
+    if(isTRUE(p$track_pairs)) {
+      if(isTRUE(p$surveying_pairs)) {
+        message <- 'Kaksiäänisten parien kartoitus'
+        time <- sprintf('Kartoitusaika %.0f s',p$elapsed)
+        pairs <- sprintf('Pareja testattu %d / %d',p$pair_tested,p$pair_total)
+      } else {
+        if(isTRUE(p$survey_seconds>0)) time <- search_time(p$continuation_elapsed,p$seconds,'Jatkohaun aika')
+        pairs <- sprintf('Pareja testattu %d',p$pair_tested)
+        if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
+      }
+      pairs <- c(pairs,sprintf('Hyväksyttyjä pareja %d',p$pair_accepted))
+    }
+    detail <- c(time,sprintf('Teema %d/%d',p$theme,p$themes),pairs,
+      sprintf('Kokonaisia ehdokkaita %d',p$tested),sprintf('Ratkaisuja %d',p$found))
+    if(!is.null(p$continuation_found))
+      detail <- c(detail,sprintf('Jatkohaussa löytyneitä nelikkoja %d',p$continuation_found))
+    if(p$stage=='scan' && identical(p$opening_phase,'originals'))
+      message <- 'Nelikot alkuperäisillä aloituksilla'
+    if(p$stage=='scan' && identical(p$opening_phase,'continuations'))
+      message <- 'Nelikot löydettyjen lopetusvarianttien jatkoksi'
+    if(!is.null(p$transitions)) detail <- c(detail,sprintf('Varianttisiirtymiä %d',p$transitions))
+    if(!is.null(p$chain_segments)) detail <- c(detail,sprintf('Jaksoja %d',p$chain_segments),
+      sprintf('Liitosyrityksiä %d',p$joins))
+    if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
+      reason <- kaanon_rejection_summary(p$rejection_counts,1L)
+      if(nzchar(reason)) detail <- c(detail,paste('Yleisin hylkäys tässä teemassa:',reason))
+    }
+    if(p$stage=='repair') detail <- c(detail,sprintf('Korjaushaussa %d/%d',p$repair_attempted,p$repair_candidates))
+    progress$set(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
+      message=message,detail=paste(detail,collapse='\n'))
+  }
+
+  submit_search <- function() {
     validate(need(input$delay_step>0 && input$delay_max>=input$delay_min,'Tarkista viiveiden rajat ja askel.'),
              need(length(input$factors)>0,'Valitse rytmikerroin.'))
     chain <- isTRUE(input$counterpoint_chain)
@@ -226,15 +370,22 @@ server <- function(input,output,session) {
     phrase <- !chain && isTRUE(input$phrase_chain)
     voices <- if(chain) 4L else if(phrase) 2L else as.integer(input$voices)
     mode <- if(chain) 'counterpoint' else if(phrase) 'canon' else input$mode
+    score_input <- loaded()
     onset <- NULL
+    tolerance <- 0
     if(isTRUE(input$onset_harmony) && voices==4L) {
       onset <- onset_selection()
       if(inherits(onset,'error')) validate(need(FALSE,conditionMessage(onset)))
       limit <- input$onset_errors
       validate(need(length(limit)==1L && is.finite(limit) && limit>=0 && limit==floor(limit),
         'Anna nelikon yhteissointivirheille ei-negatiivinen kokonaisluku.'))
+      if(!is.null(score_input$midi_ppq) && !is.null(input$onset_tolerance_ticks)) {
+        ticks <- match(input$onset_tolerance_ticks,as.character(0:3))-1L
+        validate(need(length(ticks)==1L && !is.na(ticks),'Valitse alukkeiden tikkitoleranssi.'))
+        tolerance <- ticks/score_input$midi_ppq
+      }
     }
-    t <- kaanoni_themes(loaded(),if(phrase) input$phrase_bars else if(input$single) NULL else input$bars)
+    t <- kaanon_themes(score_input,if(phrase) input$phrase_bars else if(input$single) NULL else input$bars)
     if(direct) {
       segments <- input$chain_segments
       validate(need(length(segments)==1L && is.finite(segments) && segments>=2L &&
@@ -247,142 +398,117 @@ server <- function(input,output,session) {
     distinct <- mode=='counterpoint' && isTRUE(input$distinct_themes)
     if(distinct) validate(need(length(t)>=voices,
       sprintf('Eri teemoja tarvitaan vähintään %s. Nykyisellä jaolla niitä on %d.',voices,length(t))))
-    o <- kaanoni_options(voices=voices,mode=mode,forms=input$forms,
-      factors=as.numeric(input$factors),delays=seq(input$delay_min,input$delay_max,by=input$delay_step),
+    o <- kaanon_options(voices=voices,mode=mode,forms=input$forms,
+      factors=unname(kaanon_rhythm_factors()[input$factors]),
+      delays=seq(input$delay_min,input$delay_max,by=input$delay_step),
       transpositions=parse_numbers(input$transpositions),ranges=rep(list(c(input$low,input$high)),voices),
       min_overlap=input$overlap,min_sonorities=if(is.null(input$min_sonorities)) 0 else input$min_sonorities,
+      min_pair_notes=if(is.null(input$min_pair_notes)) 0 else input$min_pair_notes,
       sonority_mode=if(is.null(input$sonority_mode)) 'intervals' else input$sonority_mode,max_harmony_errors=if(phrase) input$phrase_errors else input$errors,forbid_parallels=input$parallels,
       forbid_crossing=input$crossing,max_leap=input$leap,repair=input$repair,repair_mode=input$repair_mode,
       allow_weak_steps=isTRUE(input$allow_weak_steps),
       metric_mode=if(is.null(input$metric_mode)) 'auto' else input$metric_mode,
       strong_beat_period=if(is.null(input$strong_beat_period)) 2 else input$strong_beat_period,
       max_shift=input$shift,max_changes=input$changes,repair_nodes=input$nodes,
-      seconds=input$seconds,max_candidates=input$candidates,max_results=input$results,
+      seconds=search_seconds(),max_candidates=input$candidates,max_results=input$results,
       stop_after_results=isTRUE(input$stop_after_results),
       survey_pairs_first=isTRUE(input$survey_pairs_first),
       forbid_same_motion=isTRUE(input$forbid_same_motion),distinct_themes=distinct,
       ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
       onset_classes=onset$classes,onset_catalog=onset$catalog,
       onset_strong_only=isTRUE(input$onset_strong_only),
+      onset_tolerance=tolerance,
       max_onset_errors=if(is.null(onset)) 0L else limit)
-    r <- withProgress(message='Haku käynnistyy',value=0,{
-      progress_callback <- function(p) {
-        stages <- c(counterpoint_bank='Neliäänisten ratkaisujen keruu',counterpoint_join='Neliäänisten jaksojen liittäminen',
-          phrase_seed='Ensimmäinen ratkaisu jokaiselle säkeelle',phrase_improve='Säeratkaisujen parantaminen',phrases='Säekaanonien haku',start='Haku käynnistyy',scan='Teemayhdistelmien haku',
-          repair='Sävelkorkeuksien korjaushaku',ranking='Tulosten järjestäminen',done='Haku päättynyt')
-        time <- sprintf('Aika %.0f / %.0f s',p$elapsed,p$seconds)
-        message <- unname(stages[p$stage])
-        pairs <- NULL
-        if(isTRUE(p$track_pairs)) {
-          if(isTRUE(p$surveying_pairs)) {
-            message <- 'Kaksiäänisten parien kartoitus'
-            time <- sprintf('Kartoitusaika %.0f s',p$elapsed)
-            pairs <- sprintf('Pareja testattu %d / %d',p$pair_tested,p$pair_total)
-          } else {
-            if(isTRUE(p$survey_seconds>0)) time <- sprintf(
-              'Jatkohaun aika %.0f / %.0f s',p$continuation_elapsed,p$seconds)
-            pairs <- sprintf('Pareja testattu %d',p$pair_tested)
-            if(p$stage=='scan' && p$search_voice==2L) message <- 'Kaksiäänisten parien kartoitus'
-          }
-          pairs <- c(pairs,sprintf('Hyväksyttyjä pareja %d',p$pair_accepted))
-        }
-        detail <- c(time,sprintf('Teema %d/%d',p$theme,p$themes),pairs,
-          sprintf('Kokonaisia ehdokkaita %d',p$tested),sprintf('Ratkaisuja %d',p$found))
-        if(!is.null(p$continuation_found))
-          detail <- c(detail,sprintf('Jatkohaussa löytyneitä nelikkoja %d',p$continuation_found))
-        if(p$stage=='scan' && identical(p$opening_phase,'originals'))
-          message <- 'Nelikot alkuperäisillä aloituksilla'
-        if(p$stage=='scan' && identical(p$opening_phase,'continuations'))
-          message <- 'Nelikot löydettyjen lopetusvarianttien jatkoksi'
-        if(!is.null(p$transitions)) detail <- c(detail,sprintf('Varianttisiirtymiä %d',p$transitions))
-        if(!is.null(p$chain_segments)) detail <- c(detail,sprintf('Jaksoja %d',p$chain_segments),
-          sprintf('Liitosyrityksiä %d',p$joins))
-        if(p$stage %in% c('scan','phrase_seed','phrase_improve')) {
-          reason <- kaanoni_rejection_summary(p$rejection_counts,1L)
-          if(nzchar(reason)) detail <- c(detail,paste('Yleisin hylkäys tässä teemassa:',reason))
-        }
-        if(p$stage=='repair') detail <- c(detail,sprintf('Korjaushaussa %d/%d',p$repair_attempted,p$repair_candidates))
-        setProgress(value=if(p$stage=='done') 1 else min(p$budget_fraction,0.99),
-          message=message,detail=paste(detail,collapse='\n'))
-      }
-      if(phrase) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
+
+    if(phrase) {
+      method <- 'kaanon_phrase_chain'
+      args <- list(input=score_input,bars=input$phrase_bars,options=o,
         same_transposition=!identical(input$phrase_same_interval,FALSE))
-      else if(direct) {
-        kaanoni_search_counterpoint_chain(t,o,segments=segments,
-          direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction,
-          progress=function(p) {
-            message <- if(p$stage=='done') 'Ketjuhaku päättynyt'
-              else if(is.null(p$opening)) 'Etsitään ketjun ensimmäistä nelikkoa'
-              else paste('Etsitään jatkoa variantille',p$opening)
-            detail <- c(sprintf('Aika %.0f / %.0f s',p$elapsed,p$seconds),
-              sprintf('Jaksoja %d / %d',p$chain_segments,p$target),
-              sprintf('Pareja testattu %d',p$pair_tested),
-              sprintf('Kokonaisia ehdokkaita %d',p$tested),
-              sprintf('Tässä haussa hyväksyttyjä vaihtoehtoja %d',p$found))
-            setProgress(value=if(p$stage=='done') 1 else min(.99,p$budget_fraction),
-              message=message,detail=paste(detail,collapse='\n'))
-          })
-      }
-      else if(chain) {
-        bank_options <- o
+    } else if(direct) {
+      method <- 'kaanon_search_counterpoint_chain'
+      args <- list(themes=t,options=o,segments=segments,
+        random_theme_order=isTRUE(input$random_theme_order),
+        random_pair_order=isTRUE(input$random_pair_order),
+        direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction)
+    } else {
+      method <- 'kaanon_generate'
+      bank_options <- o
+      if(chain) {
         bank_options$max_results <- size
         bank_options$stop_after_results <- FALSE
         bank_options$survey_pairs_first <- FALSE
-        bank <- kaanoni_generate(t,bank_options,progress=progress_callback,opening_variants=TRUE)
-        bank$chain_themes <- t
-        bank$chain_options <- o
-        bank
       }
-      else kaanoni_generate(t,o,progress=progress_callback)
+      args <- list(themes=t,options=bank_options,opening_variants=chain,
+        random_theme_order=isTRUE(input$random_theme_order),random_pair_order=isTRUE(input$random_pair_order))
+    }
+    launch_search(method,args,'Haku käynnistyy',
+       if(direct) format_direct_progress else format_search_progress,function(r) {
+         if(chain && !direct) {
+           r$chain_themes <- t
+           r$chain_options <- o
+         }
+         generation_id(generation_id()+1L)
+         bank_result(r)
+       })
+  }
+  observeEvent(input$run,{
+    if(!is.null(search_job())) return()
+    tryCatch(submit_search(),shiny.silent.error=function(e) {
+      if(nzchar(conditionMessage(e))) showNotification(conditionMessage(e),type='error')
     })
-    r
   })
   chain_view <- reactiveVal(NULL)
   extra_bank <- reactiveVal(NULL)
   active_bank <- reactive({
     extra <- extra_bank()
-    if(!is.null(extra) && identical(extra$run,input$run)) extra$bank else bank_result()
+    if(!is.null(extra) && identical(extra$run,generation_id())) extra$bank else bank_result()
   })
   observeEvent(input$show_chain_bank,chain_view(NULL))
   observeEvent(input$extend_bank,{
+    if(!is.null(search_job())) return()
     view <- chain_view()
-    if(is.null(view) || !identical(view$run,input$run) || view$result$chain$longest<2L) {
+    if(is.null(view) || !identical(view$run,generation_id()) || view$result$chain$longest<2L) {
       showNotification('Muodosta ensin vähintään kahden jakson ketju.',type='message')
       return()
     }
     bank <- active_bank()
     targets <- unique(vapply(view$result$results,`[[`,character(1),'ending'))
     o <- bank$options
-    o$seconds <- input$seconds
-    added <- withProgress(message='Haetaan nelikoita ketjujen lopetusvarianteista',value=0,{
-      kaanoni_generate(bank$chain_themes,o,opening_variants=TRUE,opening_targets=targets,
-        progress=function(p) setProgress(value=p$budget_fraction,
-          detail=sprintf('Aloitus %d/%d\nJatkohaussa löytyneitä nelikkoja %d',p$theme,p$themes,p$found)))
-    })
-    if(!length(added$results)) {
-      showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
-      return()
-    }
-    combined <- c(bank$results,added$results)
-    keys <- vapply(combined,function(r) paste(
-      paste(as.matrix(r$settings),collapse='/'),paste(r$notes$pitch,collapse=','),sep='|'),character(1))
-    added_count <- sum(!duplicated(keys)[seq_along(added$results)+length(bank$results)])
-    if(!added_count) {
-      showNotification('Löydetyt jatkonelikot olivat jo pankissa.',type='message')
-      return()
-    }
-    bank$results <- kaanoni_rank(combined[!duplicated(keys)],o$ranking)
-    bank$found_total <- bank$found_total+added_count
-    prior_continuations <- bank$stats$continuation_found
-    if(is.null(prior_continuations)) prior_continuations <- 0L
-    bank$stats$continuation_found <- prior_continuations+added_count
-    bank$tested <- bank$tested+added$tested
-    extra_bank(list(run=input$run,bank=bank))
-    chain_view(NULL)
-    showNotification(sprintf('Pankkiin lisättiin %d jatkonelikkoa. Ketjuta pankki uudelleen.',added_count))
+    o$seconds <- search_seconds()
+    launch_search('kaanon_generate',list(themes=bank$chain_themes,options=o,
+      opening_variants=TRUE,opening_targets=targets,random_pair_order=isTRUE(input$random_pair_order)),
+      'Haetaan nelikoita ketjujen lopetusvarianteista',
+      function(p,progress) progress$set(value=p$budget_fraction,
+        detail=sprintf('Aloitus %d/%d\nJatkohaussa löytyneitä nelikkoja %d',p$theme,p$themes,p$found)),
+      function(added) {
+        if(added$status=='user_stop')
+          showNotification('Käyttäjä pysäytti jatkonelikkohaun.',type='message')
+        if(!length(added$results)) {
+          showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
+          return()
+        }
+        combined <- c(bank$results,added$results)
+        keys <- vapply(combined,function(r) paste(
+          paste(as.matrix(r$settings),collapse='/'),paste(r$notes$pitch,collapse=','),sep='|'),character(1))
+        added_count <- sum(!duplicated(keys)[seq_along(added$results)+length(bank$results)])
+        if(!added_count) {
+          showNotification('Löydetyt jatkonelikot olivat jo pankissa.',type='message')
+          return()
+        }
+        bank$results <- kaanon_rank(combined[!duplicated(keys)],o$ranking)
+        bank$found_total <- bank$found_total+added_count
+        prior_continuations <- bank$stats$continuation_found
+        if(is.null(prior_continuations)) prior_continuations <- 0L
+        bank$stats$continuation_found <- prior_continuations+added_count
+        bank$tested <- bank$tested+added$tested
+        extra_bank(list(run=generation_id(),bank=bank))
+        chain_view(NULL)
+        showNotification(sprintf('Pankkiin lisättiin %d jatkonelikkoa. Ketjuta pankki uudelleen.',added_count))
+      })
   })
   observeEvent(input$build_chain,{
-    if(!isTruthy(input$run)) {
+    if(!is.null(search_job())) return()
+    if(is.null(active_bank())) {
       showNotification('Muodosta ensin neliääninen ratkaisupankki.',type='message')
       return()
     }
@@ -398,21 +524,24 @@ server <- function(input,output,session) {
       return()
     }
     o <- bank$chain_options
-    o$seconds <- input$seconds
+    o$seconds <- search_seconds()
     o$max_results <- input$results
-    chain <- withProgress(message='Ratkaisupankin nelikoiden ketjutus',value=0,{
-      kaanoni_counterpoint_chain(bank$chain_themes,o,limits[1L],limits[2L],
-        bank=bank,direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction,
-        progress=function(p) setProgress(value=min(1,p$budget_fraction),
-          detail=sprintf('Jaksoja %d\nLiitosyrityksiä %d',p$chain_segments,p$joins)))
-    })
-    chain$chain_themes <- chain$chain_options <- NULL
-    chain_view(list(run=input$run,result=chain))
+    launch_search('kaanon_counterpoint_chain',list(themes=bank$chain_themes,options=o,
+      segments=limits[1L],per_transition=limits[2L],bank=bank,
+      direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction),
+      'Ratkaisupankin nelikoiden ketjutus',
+      function(p,progress) progress$set(value=min(1,p$budget_fraction),
+        detail=sprintf('Jaksoja %d\nLiitosyrityksiä %d',p$chain_segments,p$joins)),
+      function(chain) {
+        chain$chain_themes <- chain$chain_options <- NULL
+        chain_view(list(run=generation_id(),result=chain))
+      })
   })
   result <- reactive({
     bank <- active_bank()
+    req(!is.null(bank))
     view <- chain_view()
-    if(!is.null(view) && identical(view$run,input$run)) view$result else bank
+    if(!is.null(view) && identical(view$run,generation_id())) view$result else bank
   })
   observeEvent(result(),{
     r <- result()
@@ -430,7 +559,7 @@ server <- function(input,output,session) {
     r$results[[as.integer(index)]]
   })
   source <- withReactiveDomain(NULL,reactiveVal(NULL))
-  key <- kaanoni_register_chord_chain(session,source)
+  key <- kaanon_register_chord_chain(session,source)
   output$chord_chain_frame <- renderUI({
     tags$iframe(src=paste0('?chord_chain=',key),title='ChordChain 2.61',
       style='display:block;width:100%;height:calc(100vh - 135px);min-height:480px;border:0')
@@ -445,7 +574,7 @@ server <- function(input,output,session) {
     }
     index <- match(input$selected,as.character(seq_along(r$results)),nomatch=1L)
     if(!length(index)) index <- 1L
-    source(kaanoni_chord_chain_source(r$results[[index]],index,
+    source(kaanon_chord_chain_source(r$results[[index]],index,
       c(input$out_num,as.integer(input$out_den)),input$tempo,input$chord_chain_rhythm))
   })
 
@@ -458,8 +587,9 @@ server <- function(input,output,session) {
         cat(sprintf('Kaikista löydetyistä nelikoista %d löytyi jatkohaussa.\n',r$stats$continuation_found))
       cat('Valitse Ketjuta pankin ratkaisut.\n')
     } else print(r)
+    if(identical(r$status,'user_stop')) cat('Käyttäjä pysäytti haun.\n')
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')
-    if(length(r$results)==0) {
+    if(length(r$results)==0 && !identical(r$status,'user_stop')) {
       if(r$status=='search_limit') {
         reason <- switch(r$diagnostics$termination,
           chain_time_limit='Ketjuhaku jäi kesken, koska hakuaika loppui.',
@@ -472,17 +602,17 @@ server <- function(input,output,session) {
       else cat('Valituilla asetuksilla ei löytynyt ratkaisuja.\n')
       if(r$tested==0 && is.null(r$diagnostics$phrase_attempts))
         cat('Yksikään haara ei edennyt kokonaisen ehdokkaan lopputarkistukseen.\n')
-      reasons <- kaanoni_rejection_summary(r$diagnostics$counts)
+      reasons <- kaanon_rejection_summary(r$diagnostics$counts)
       if(nzchar(reasons)) cat('Yleisimmät hylkäyssyyt: ',reasons,'\n',sep='')
       by_voice <- r$diagnostics$by_voice
       if(!is.null(by_voice)) for(v in which(rowSums(by_voice)>0))
-        cat(v,'. ääntä lisättäessä: ',kaanoni_rejection_summary(by_voice[v,],2L),'\n',sep='')
+        cat(v,'. ääntä lisättäessä: ',kaanon_rejection_summary(by_voice[v,],2L),'\n',sep='')
       if(nzchar(reasons)) cat('Avaa haun diagnostiikka nähdäksesi hylkäysesimerkkejä.\n')
     }
   })
-  output$debug_info <- renderText(paste(kaanoni_debug(result()),collapse='\n'))
-  output$debug_download <- downloadHandler(filename=function()'kaanoni-debug.txt',
-    contentType='text/plain; charset=utf-8',content=function(file) writeLines(kaanoni_debug(result()),file,useBytes=TRUE))
+  output$debug_info <- renderText(paste(kaanon_debug(result()),collapse='\n'))
+  output$debug_download <- downloadHandler(filename=function()'kaanon-debug.txt',
+    contentType='text/plain; charset=utf-8',content=function(file) writeLines(kaanon_debug(result()),file,useBytes=TRUE))
   outputOptions(output,'debug_download',suspendWhenHidden=FALSE)
   output$summary <- renderTable({
     r <- result(); if(!length(r$results)) return(NULL)
@@ -519,7 +649,7 @@ server <- function(input,output,session) {
     # Vanhojen asiakkaiden ja testien oletus: koko palautettu tuloslista.
     if(is.null(count)) count <- length(r$results)
     req(length(count)==1 && is.finite(count) && count>=1 && count==floor(count))
-    kaanoni_prepare_export(r,merge_duplicates=!identical(input$merge_duplicates,FALSE),
+    kaanon_prepare_export(r,merge_duplicates=!identical(input$merge_duplicates,FALSE),
       merge_octaves=isTRUE(input$merge_octaves),best_n=count)
   })
   output$export_summary <- renderText({
@@ -528,13 +658,13 @@ server <- function(input,output,session) {
   })
   export <- function(file,ext) {
     p <- tempfile(fileext=ext); on.exit(unlink(c(p,paste0(p,'.txt'),paste0(p,'.rds'))))
-    kaanoni_write(export_result(),p,gap_bars=input$gap,time=c(input$out_num,as.integer(input$out_den)),tempo=input$tempo,
+    kaanon_write(export_result(),p,gap_bars=input$gap,time=c(input$out_num,as.integer(input$out_den)),tempo=input$tempo,
       merge_duplicates=!identical(input$merge_duplicates,FALSE),merge_octaves=isTRUE(input$merge_octaves))
     if(!file.exists(p) || !file.copy(p,file,overwrite=TRUE)) stop('Vientitiedoston kopiointi epäonnistui.')
   }
-  output$midi <- downloadHandler(filename=function()'kaanoni.mid',contentType='audio/midi',content=function(file)export(file,'.mid'))
-  output$xml <- downloadHandler(filename=function()'kaanoni.musicxml',contentType='application/vnd.recordare.musicxml+xml',content=function(file)export(file,'.musicxml'))
-  output$report <- downloadHandler(filename=function()'kaanoni-raportti.txt',contentType='text/plain; charset=utf-8',content=function(file) {
+  output$midi <- downloadHandler(filename=function()'kaanon.mid',contentType='audio/midi',content=function(file)export(file,'.mid'))
+  output$xml <- downloadHandler(filename=function()'kaanon.musicxml',contentType='application/vnd.recordare.musicxml+xml',content=function(file)export(file,'.musicxml'))
+  output$report <- downloadHandler(filename=function()'kaanon-raportti.txt',contentType='text/plain; charset=utf-8',content=function(file) {
     r <- export_result(); writeLines(capture.output({print(r); for(x in r$results) {cat('Tyyppi:',x$kind,'Tila:',x$status,'Kirjoitettuja aania:',x$written_voices,'\n');print(x$voice_map);print(x$settings);print(x$changes);print(x$evaluation$errors)}}),file)
   })
   # Rekisteroi lataukset myos silloin, kun painikkeet ovat RStudion nakyman ulkopuolella.
@@ -544,10 +674,10 @@ server <- function(input,output,session) {
   observeEvent(input$save_xml_local,{
     req(length(result()$results)>0)
     tryCatch({
-      folder <- file.path(.kaanoni_root,'output')
+      folder <- file.path(.kaanon_root,'output')
       if(!dir.exists(folder) && !dir.create(folder)) stop('Tulostuskansiota ei voitu luoda.')
       # tempfile antaa yksilollisen nimen: aiempia ratkaisuja ei korvata.
-      file <- tempfile(pattern=paste0('kaanoni_',format(Sys.time(),'%Y%m%d_%H%M%S'),'_'),
+      file <- tempfile(pattern=paste0('kaanon_',format(Sys.time(),'%Y%m%d_%H%M%S'),'_'),
                        tmpdir=folder,fileext='.musicxml')
       export(file,'.musicxml')
       saved_xml(normalizePath(file))
@@ -557,11 +687,11 @@ server <- function(input,output,session) {
 
 }
 app_server <- function(input,output,session) {
-  key <- kaanoni_chord_chain_key(isolate(session$clientData$url_search))
+  key <- kaanon_chord_chain_key(isolate(session$clientData$url_search))
   if(is.null(key)) server(input,output,session)
-  else kaanoni_chord_chain_server(key,input,output,session,app_title)
+  else kaanon_chord_chain_server(key,input,output,session,app_title)
 }
 shinyApp(ui,app_server,onStart=function() {
-  assets <- file.path(dirname(kaanoni_chord_chain_path()),'www')
+  assets <- file.path(dirname(kaanon_chord_chain_path()),'www')
   if(dir.exists(assets)) addResourcePath('canon-gm',assets)
 })

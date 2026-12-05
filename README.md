@@ -1,4 +1,4 @@
-# Kaanonit ja kontrapunktit – ensimmäinen toteutus
+# Kaanon ja kontrapunkti – ensimmäinen toteutus
 
 R-ohjelma etsii 2–4-äänisiä kaanoneita ja eri teemojen kontrapunkteja. Uusi toteutus on itsenäinen eikä tarvitse vanhaa MusicTheoryScriptsForR.R-tiedostoa. Alkuperäistä algoritmia ei muuteta.
 
@@ -18,9 +18,9 @@ Tarvitaan R, Shiny-paketti ja komentopolusta löytyvä Python 3. MusicXML-vienti
 
 Valinta **Säkeet peräkkäisinä kaksiäänisinä kaanoneina** käsittelee yhden syötemelodian säkeet niiden alkuperäisessä järjestyksessä. Anna **Tahteja säejaksossa**, esimerkiksi 5: säkeet alkavat tahdeista 1, 6, 11 jne. Lopputauot säilyvät jaksoissa. Kokonaan tyhjät jaksot ohitetaan kuten tavallisessa teemajaossa. Valitse monistemmaisesta tiedostosta yksi melodialinja.
 
-Valinta **Sama alkuintervalli kaikissa säkeissä** on oletuksena käytössä. Kun sen poistaa, kullekin säkeelle kokeillaan erikseen transpositiolistan alkuintervalleja. Jokainen säe on edelleen oma kaksiääninen kaanoninsa, mutta kokonaisuus ei silloin ole yhden kiinteän transposition kaanon. Säekohtaiset transpositiot kirjataan asetuksiin ja MusicXML-/MIDI-merkintöihin. Muuten tasavertaisten ketjujen järjestyksessä suositaan pienempää äänten sävelkorkeusliikettä säerajojen yli. Tämä on pehmeä tasapistesääntö, ei uusi hylkäysperuste. Sisääntuloviive, sallittu O/I/R/RI-muoto ja rytmikerroin voivat vaihdella säkeittäin. Tila käyttää aina kahta ääntä ja kaanonhakua; tavalliset ääni- ja hakuvalinnat väistyvät tämän tilan ajaksi.
+Valinta **Sama alkuintervalli kaikissa säkeissä** on oletuksena käytössä. Kun sen poistaa, kullekin säkeelle kokeillaan erikseen transpositiolistan alkuintervalleja. Jokainen säe on edelleen oma kaksiääninen kokonaisuutensa, mutta kokonaisuus ei silloin ole yhden kiinteän transposition kaanon. Säekohtaiset transpositiot kirjataan asetuksiin ja MusicXML-/MIDI-merkintöihin. Muuten tasavertaisten ketjujen järjestyksessä suositaan pienempää äänten sävelkorkeusliikettä säerajojen yli. Tämä on pehmeä tasapistesääntö, ei uusi hylkäysperuste. Sisääntuloviive, sallittu O/I/R/RI-muoto ja rytmikerroin voivat vaihdella säkeittäin. Tila käyttää aina kahta ääntä ja kaanonhakua; tavalliset ääni- ja hakuvalinnat väistyvät tämän tilan ajaksi.
 
-**Sallittuja harmoniavirheitä kussakin säkeessä** on säekohtainen raja. Jos raja on 2 ja säkeitä 4, kokonaisuuden virhesumma saa olla esimerkiksi 8, kun jokaisessa säkeessä on enintään 2 virhettä. Muut hyväksymissäännöt sekä mahdolliset sävelkorjaukset tarkastetaan kullekin säkeelle erikseen. Säerajojen välisiä melodisia hyppyjä ja äänenkuljetusliikkeitä ei tässä tilassa arvioida yhtenä jatkuvana kaanonina.
+**Sallittuja harmoniavirheitä kussakin säkeessä** on säekohtainen raja. Jos raja on 2 ja säkeitä 4, kokonaisuuden virhesumma saa olla esimerkiksi 8, kun jokaisessa säkeessä on enintään 2 virhettä. Muut hyväksymissäännöt sekä mahdolliset sävelkorjaukset tarkastetaan kullekin säkeelle erikseen. Säerajojen välisiä melodisia hyppyjä ja äänenkuljetusliikkeitä ei tässä tilassa arvioida yhtenä jatkuvana kaanonmuotona.
 
 Säkeet yhdistetään yhdeksi MIDI- tai MusicXML-ratkaisuksi ilman ylimääräisiä välitaukoja, kun vastaääni mahtuu säejaksoon. Jos vastaäänen viive tai augmentaatio pidentää säettä jakson yli, seuraava säe aloitetaan vasta edellisen molempien äänten loputtua seuraavalta vapaalta tahtirajalta. Näin nuotit eivät mene saman stemman sisällä päällekkäin. Alkuperäisiä nuottikestoja ei lyhennetä. Ratkaisujen välinen vientitauko koskee kokonaisia säeketjuja.
 
@@ -28,7 +28,7 @@ Kaikille säkeille on löydyttävä ratkaisu valitun intervalliperiaatteen mukaa
 
 Debugraportissa ensimmäisen kierroksen `result_limit` tarkoittaa onnistunutta pysäytystä yhden paikallisen ratkaisun löydyttyä. Raportti näyttää myös ensimmäisen kokonaisen ketjun löytymisajan. Koko haun lopetussyy erottaa `candidate_limit`-ehdokasrajan ja `scan_time_limit`-aikarajan paikallisten hakujen kesken jäämisestä. Aikarajalla tyhjä tulos ei todista, ettei yhteistä transpositiota voisi löytyä. Yhdistelmiä pidetään rajattu, hyvyysjärjestyksessä valittu määrä: tämä on löytyneiden säeratkaisujen yhdistely, ei kaikkien mahdollisten ketjujen tyhjentävä optimointi. `phrase_search_complete` tarkoittaa säekohtaisten hakujen valmistumista valituilla rajoilla; `search_limit` kertoo kesken jääneistä hauista.
 
-R-rajapinta: `kaanoni_phrase_chain(syote, bars=5, options=kaanoni_options(voices=2, mode='canon', max_harmony_errors=2), same_transposition=FALSE)` (TRUE pitää alkuintervallin yhteisenä). Tulos on tavallinen vientikelpoinen tulosolio; kunkin kokonaisuuden `phrases`-kenttä sisältää erillisten säkeiden ajat, asetukset ja arviot. MusicXML- ja MIDI-merkinnät näyttävät myös myöhempien säkeiden alut. Kaikki uudet käyttöliittymävalinnat tallentuvat asetuksiin.
+R-rajapinta: `kaanon_phrase_chain(syote, bars=5, options=kaanon_options(voices=2, mode='canon', max_harmony_errors=2), same_transposition=FALSE)` (TRUE pitää alkuintervallin yhteisenä). Tulos on tavallinen vientikelpoinen tulosolio; kunkin kokonaisuuden `phrases`-kenttä sisältää erillisten säkeiden ajat, asetukset ja arviot. MusicXML- ja MIDI-merkinnät näyttävät myös myöhempien säkeiden alut. Kaikki uudet käyttöliittymävalinnat tallentuvat asetuksiin.
 
 ## Päällekkäiset äänet viennissä
 
@@ -48,13 +48,17 @@ Kaikki hyväksyttävät ratkaisut järjestetään ennen näytettävän enimmäis
 
 Kriteerit ovat tärkeysjärjestyksessä: aiempi kriteeri ratkaisee ennen seuraavaa. Painotus valitaan ennen hakua. Täysin tasavertaiset ratkaisut säilyttävät löytöjärjestyksensä. Hyvyys tarkoittaa näitä mitattavia ominaisuuksia; arvio ei ole yleinen sävellyksellisen laadun mittari.
 
-**Näytä enintään parasta ratkaisua** rajaa hausta palautettavan listan. Viennin erillinen **Vie enintään näin monta parasta ratkaisua** (oletus 10) määrää MIDI-, MusicXML- ja raporttitulosteiden määrän listan alusta. Vientimäärää voi muuttaa ilman uutta hakua. R-rajapinnassa vastaava valinta on `kaanoni_write(tulos,polku,best_n=10)`. Jos ratkaisuja on vähemmän, viedään kaikki saatavilla olevat.
+**Näytä enintään parasta ratkaisua** rajaa hausta palautettavan listan. Viennin erillinen **Vie enintään näin monta parasta ratkaisua** (oletus 10) määrää MIDI-, MusicXML- ja raporttitulosteiden määrän listan alusta. Vientimäärää voi muuttaa ilman uutta hakua. R-rajapinnassa vastaava valinta on `kaanon_write(tulos,polku,best_n=10)`. Jos ratkaisuja on vähemmän, viedään kaikki saatavilla olevat.
 
 Ratkaisumäärään pysäyttävä nopea haku kannattaa jättää pois, kun halutaan vertailla laajempaa joukkoa. Parhaat tarkoittavat aina parhaimpia haussa löytyneiden joukosta, eivät todistetusti koko hakuavaruuden parhaita.
 
 ## Neliääninen kontrapunktiketju
 
 Valitse sivupalkista **Neliääninen kontrapunktiketju**. Aseta **Ratkaisupankin enimmäiskoko** ja valitse **Muodosta ratkaisut**. Haku käyttää valittuja muotoja ja rytmikertoimia myös nelikon aloitusteemassa. Syötteen voi jakaa lyhyemmiksi teemoiksi poistamalla valinnan **Koko melodia yhtenä teemana**.
+
+**Arvo haun alun teemajärjestys** arpoo kerran, missä järjestyksessä teemat tulevat ensimmäisen nelikkohaun kokeiluihin. Teemat säilyttävät tunnuksensa, ja arvottu järjestys näkyy diagnostiikassa. Suorassa ketjuhaussa arvonta koskee aloitusnelikkojen hakua. Seuraavan nelikon avaa edelleen ketjun viimeinen tarkka teemavariantti.
+
+**Arvo pariehdokkaiden kokeilujärjestys** arpoo teemamuotojen, rytmikertoimien, viiveiden ja transpositioiden kokeilujärjestyksen uuden osahaun alussa. Keskeneräinen osahaku jatkaa samalla järjestyksellä seuraavalla vuorolla.
 
 Kun mukana on sekä `O / 1x` että muunnettuja aloituksia, haku varaa ensimmäiset 60 % muunnoshaun ajasta alkuperäisten aloitusten jatkamiseen. Sen jälkeen se suosii muunnettuja aloituksia, joihin löydetyt nelikot päättyvät. Viimeiset 10 % on auki kaikille aloituksille. Haku siirtyy seuraavaan vaiheeseen aiemmin, jos edellisen vaiheen aloitukset on käyty loppuun. Jokainen aloitus jatkaa siitä, mihin sen edellinen hakuvuoro jäi. Aika- ja ehdokasraja koskevat koko hakua.
 
@@ -64,11 +68,15 @@ Ketjutus pitää rajatun määrän vaihtoehtoja varianttien välisille siirtymil
 
 Kun vähintään kaksijaksoinen ketju on näkyvissä, **Etsi jatkonelikot** tekee uuden nelikkohaun ketjujen viimeisistä varianteista. Haussa käytetään pankin luomishetken sävellyssääntöjä sekä käyttöliittymän nykyistä aikarajaa. Löydetyt uudet nelikot lisätään samaan pankkiin erillisenä eränä. Valitse sitten **Ketjuta pankin ratkaisut**.
 
-Vaihtoehto **Jatka ketjua haun aikana** rakentaa ketjun suoraan, kun painat **Muodosta ratkaisut**. Haku etsii aloitusnelikon ja tekee sitten uuden äänipareihin perustuvan nelikkohaun, jonka aloitus on ketjun viimeinen teemavariantti. Se kerää enintään viisi nelikkoa, jotka toimivat myös ketjun perään sijoitettuina, ja voi palata kokeilemaan muita hyväksyttyjä vaihtoehtoja, jos ketju ei jatku. Tässä tilassa kasvava tai vähenevä sävelmäärä on toive. Jos sopivaa sävelmäärää ei löydy, haku voi jatkua muulla nelikolla. Koko haulla on yhteinen aika- ja ehdokasraja. R-rajapinnassa sama toiminto on `kaanoni_search_counterpoint_chain()`.
+Vaihtoehto **Jatka ketjua haun aikana** rakentaa ketjun suoraan, kun painat **Muodosta ratkaisut**. Haku etsii aloitusnelikon ja tekee sitten uuden äänipareihin perustuvan nelikkohaun, jonka aloitus on ketjun viimeinen teemavariantti. Se kerää enintään viisi nelikkoa, jotka toimivat myös ketjun perään sijoitettuina, ja voi palata kokeilemaan muita hyväksyttyjä vaihtoehtoja, jos ketju ei jatku. Tässä tilassa kasvava tai vähenevä sävelmäärä on toive. Jos sopivaa sävelmäärää ei löydy, haku voi jatkua muulla nelikolla. Koko haulla on yhteinen aika- ja ehdokasraja. R-rajapinnassa sama toiminto on `kaanon_search_counterpoint_chain()`.
+
+Suora jatkohaku karsii jo ääniä valittaessa haarat, joiden äänille ei löydy vapaita äänipaikkoja tai joiden sävelhypyt ylittävät rajan kaikissa vapaissa äänipaikoissa. Korjaustilassa sävelhypyt tarkistetaan liitoksessa korjatuilla sävelillä. Diagnostiikka erittelee äänten ajoitus- ja sävelhyppykarsinnat.
+
+Suoran ketjuhaun osahaut jakavat ääniparien ja nelikoiden hyväksytyt ja hylätyt arviot, kun muunnokset, äänipaikat ja metri täsmäävät. Liitos arvioidaan suhteessa kyseiseen ketjuun. Välimuisti on yhteinen yhden käynnistyksen ajan, ja diagnostiikka kertoo sen osumamäärät. Jos viisi ensimmäistä aloitusnelikkoa eivät tuota riittävää ketjua, haku voi palata etsimään uusia aloitusnelikoita jäljellä olevalla budjetilla.
 
 Viimeisenä alkava teema jatkuu seuraavan jakson aloitusteemana samassa äänessä ja soi liitoksessa kerran. Teeman rytmin, kestojen ja sävelkorkeuksien on täsmättävä kohdistuksen jälkeen. Haku voi transponoida koko seuraavan jakson ja vaihtaa muiden äänten paikkoja. Se tarkistaa, että kukin ääni pysyy yksiäänisenä, ja arvioi sijoitetun jakson sekä koko ketjun valituilla säännöillä. Koko ketjun harmoniavirhebudjetti on jaksokohtainen budjetti kerrottuna jaksojen määrällä. Ketjun metristen tarkistusten lähtökohtana on ensimmäisen jakson metri. MIDI- ja MusicXML-viennissä jaksot merkitään niiden aloituksiin.
 
-R-rajapinnassa muodosta pankki kutsulla `kaanoni_generate(teemat, asetukset, opening_variants=TRUE)` ja ketjuta se esimerkiksi kutsulla `kaanoni_counterpoint_chain(teemat, asetukset, bank=pankki, segments=4, direction="increasing")`. Asetusten ja pankin pitää olla neljän äänen kontrapunktihakua varten. Jos pankkia ei anneta, funktio tekee myös nelikoiden haun.
+R-rajapinnassa muodosta pankki kutsulla `kaanon_generate(teemat, asetukset, opening_variants=TRUE)` ja ketjuta se esimerkiksi kutsulla `kaanon_counterpoint_chain(teemat, asetukset, bank=pankki, segments=4, direction="increasing")`. Asetusten ja pankin pitää olla neljän äänen kontrapunktihakua varten. Jos pankkia ei anneta, funktio tekee myös nelikoiden haun.
 
 ## Nopeutettu haku
 
@@ -86,32 +94,36 @@ Tulosten alla avautuva **Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka** n
 
 Luvut kuvaavat haun karsittuja osahaaroja, eivät koko hakuavaruuden hylättyjen lopullisten ratkaisujen määrää. Varhaisessa karsinnassa kirjataan ensimmäinen ratkaiseva syy; samalla ehdokkaalla voi olla muitakin ongelmia. Välimuistissa olevankin päätöksen käyttö uudessa haarassa lasketaan kyseisen haaran karsinnaksi. Esimerkkejä säilytetään rajattu määrä, jotta lokitus ei kasva rajatta.
 
-Säekaanonitilassa raportti näyttää jokaisen tehdyn säehaun alkuperäisen aloitustahdin, transposition (NA = vaihtuvat vaihtoehdot), ehdokas- ja ratkaisumäärät sekä lopetussyyn. Nollaan jäänyt säe estää koko ketjun muodostumisen. Kesken jäänyt säehaku ei todista ratkaisua mahdottomaksi; myöhempiä säkeitä ei välttämättä ole ehditty tutkia.
+Säekaanonhaussa raportti näyttää jokaisen tehdyn säehaun alkuperäisen aloitustahdin, transposition (NA = vaihtuvat vaihtoehdot), ehdokas- ja ratkaisumäärät sekä lopetussyyn. Nollaan jäänyt säe estää koko ketjun muodostumisen. Kesken jäänyt säehaku ei todista ratkaisua mahdottomaksi; myöhempiä säkeitä ei välttämättä ole ehditty tutkia.
 
-**Lataa debugraportti** toimii myös silloin, kun ratkaisuja on nolla. R-rajapinnassa vastaavat tiedot saa `kaanoni_debug(tulos)`-funktiolla tai `tulos$diagnostics`-kentästä. Vanhoista ennen tämän ominaisuuden lisäämistä syntyneistä tuloksista tietoja ei voida palauttaa jälkikäteen.
+**Lataa debugraportti** toimii myös silloin, kun ratkaisuja on nolla. R-rajapinnassa vastaavat tiedot saa `kaanon_debug(tulos)`-funktiolla tai `tulos$diagnostics`-kentästä. Vanhoista ennen tämän ominaisuuden lisäämistä syntyneistä tuloksista tietoja ei voida palauttaa jälkikäteen.
 
 ## Haun seuranta
 
+Nelikon alukkeiden joukkoluokkatarkistuksessa **Alukkeiden toleranssi (MIDI-tikkiä)** voi käsitellä 1–3 tikin sisällä alkavat MIDI-sävelet yhteisenä alukkeena. Toleranssi käyttää syötetiedoston tikkiresoluutiota. Esimerkiksi 480 tikin neljäsosalla kolmen tikin toleranssi on 3/480 neljäsosaa. Saman ryhmän ensimmäisen ja viimeisen nuotin ero voi olla enintään valittu toleranssi. Asetus vaikuttaa vain aluketarkistukseen.
+
+Valitse **Ei kokonaisaikarajaa**, jos haluat haun jatkuvan tavoitteen, ehdokasrajan tai hakuvaihtoehtojen loppumiseen asti. Haku toimii taustalla. **Pysäytä generointi** päättää käynnissä olevan haun ja näyttää siihen mennessä löytyneet nelikot tai pisimmät ketjut. Suora ketjuhaku vuorottelee aloitusten välillä myös ilman kokonaisaikarajaa.
+
 Oletusaikaraja on 240 sekuntia. Haun aikana päivittyvä Shiny-mittari näyttää vaiheen (teemayhdistelmät, sävelkorjaukset tai järjestäminen), kuluneen ajan, aikarajan, lähtöteeman numeron, tutkittujen kokonaisten ehdokkaiden määrän ja löytyneet ratkaisut. Korjausvaiheessa näytetään myös käsiteltyjen korjausehdokkaiden määrä. Palkki kuvaa käytettyä aikabudjettia; se ei ole hakupuun valmistumisprosentti eikä arvio jäljellä olevasta työajasta. Haku voi valmistua ennen aikarajaa.
 
-R-rajapinnassa `kaanoni_generate(..., progress=function(p) {...})` välittää samat tiedot ilman Shiny-riippuvuutta. Päivityksiä rajoitetaan noin viiteen sekunnissa vaiheenvaihtojen lisäksi.
+R-rajapinnassa `kaanon_generate(..., progress=function(p) {...})` välittää samat tiedot ilman Shiny-riippuvuutta. Päivityksiä rajoitetaan noin viiteen sekunnissa vaiheenvaihtojen lisäksi.
 
 ## Asetusten säilyminen
 
-Kaikki haku- ja vientiasetukset tallentuvat automaattisesti projektikansion `kaanoni-asetukset.json`-tiedostoon heti valintojen muuttuessa. Tallennus ei vaadi hakua eikä ohjelman hallittua sulkemista. Asetukset palautuvat myös RStudion tai tietokoneen uudelleenkäynnistyksen jälkeen. Viimeisin muutettu asetusvalikoima on yhteinen tämän projektin ikkunoille. Nuottitiedosto valitaan uudelleen; hakutuloksia ei palauteta automaattisesti.
+Kaikki haku- ja vientiasetukset tallentuvat automaattisesti projektikansion `kaanon-asetukset.json`-tiedostoon heti valintojen muuttuessa. Tallennus ei vaadi hakua eikä ohjelman hallittua sulkemista. Asetukset palautuvat myös RStudion tai tietokoneen uudelleenkäynnistyksen jälkeen. Viimeisin muutettu asetusvalikoima on yhteinen tämän projektin ikkunoille. Nuottitiedosto valitaan uudelleen; hakutuloksia ei palauteta automaattisesti.
 
 Jos asetustiedosto puuttuu tai on vioittunut, sovellus käynnistyy oletuksilla.
 
 ## Käyttö R-funktioilla
 
 ```r
-source('R/kaanoni.R')
-syote <- kaanoni_read('/polku/teemat.musicxml')
-teemat <- kaanoni_themes(syote, bars=4)
+source('R/kaanon.R')
+syote <- kaanon_read('/polku/teemat.musicxml')
+teemat <- kaanon_themes(syote, bars=4)
 # Yksi pitkä melodia kokonaisuudessaan: bars=NULL.
-# Valitse tarvittaessa syötteen stemmat: kaanoni_read(polku, voices=c(1,2)).
+# Valitse tarvittaessa syötteen stemmat: kaanon_read(polku, voices=c(1,2)).
 
-asetukset <- kaanoni_options(
+asetukset <- kaanon_options(
   voices=3, mode='canon', forms=c('I','R','RI'),
   factors=c(0.5,1,2), delays=seq(1,8,by=0.5),
   transpositions=c(-12,-7,0,7,12),
@@ -119,11 +131,11 @@ asetukset <- kaanoni_options(
   max_changes=4, repair_nodes=500,
   max_harmony_errors=0, max_results=10, seconds=30
 )
-tulos <- kaanoni_generate(teemat,asetukset)
+tulos <- kaanon_generate(teemat,asetukset)
 print(tulos)
 if(length(tulos$results)) {
-  kaanoni_write(tulos,'tulokset.musicxml',gap_bars=1,time=c(4,4),tempo=60)
-  kaanoni_write(tulos,'tulokset.mid')
+  kaanon_write(tulos,'tulokset.musicxml',gap_bars=1,time=c(4,4),tempo=60)
+  kaanon_write(tulos,'tulokset.mid')
 }
 ```
 
@@ -135,20 +147,21 @@ if(length(tulos$results)) {
 - Kiinteä teemajako käyttää nuotinnoksen todellisia tahtirajoja. Esimerkiksi neljän tahdin teemat alkavat tahdeista 1, 5, 9 jne. Lopputauot säilyvät teemajakson pituudessa. Kokonaan tyhjä jakso ohitetaan. Teemarajan ylittävä nuotti katkaistaan rajan kohdalta.
 - Yhden teeman tilassa koko valitun stemman ajallinen kehys säilyy. Monistemmaisessa syötteessä jokainen stemma muodostaa oman teemansa.
 - I on kromaattinen inversio ensimmäisen sävelen ympäri. Akseli pysyy korjauksessa kiinteänä. R peilaa nuotit kestoineen koko teemajakson sisällä, jolloin lopputauko siirtyy alkuun. RI yhdistää nämä.
-- Ensimmäinen ääni käyttää alkuperäistä teemaa alkuperäisellä korkeudella ja rytmillä. Muiden äänten parametrit ovat suhteessa siihen. Kaanonissa kaikki äänet ovat saman lähdeteeman johdannaisia; kontrapunktihaussa niitä voidaan valita eri teemoista.
+- Ensimmäinen ääni käyttää alkuperäistä teemaa alkuperäisellä korkeudella ja rytmillä. Muiden äänten parametrit ovat suhteessa siihen. Kaanonhaussa kaikki äänet ovat saman lähdeteeman johdannaisia; kontrapunktihaussa niitä voidaan valita eri teemoista.
 - Saman säveljonon samanaikaiset unisono- ja oktaavikaksinnukset katsotaan yhdeksi teemaksi. Identtiset alkuajat ja kestot sekä koko ajan vakio, 12:lla jaollinen sävelkorkeusero tunnistetaan riippumatta teeman nimestä tai muunnostunnuksesta. Kaksinnus ei täytä erillisen äänen paikkaa: neliäänisessä haussa vaaditaan neljä näin erotettavaa ääntä. Eri alkuajalla tuleva kaanonääni säilyy erillisenä. Sama sääntö tarkastetaan myös korjausten jälkeen, eikä harmoniavirheiden salliminen ohita sitä. Oktaavitranspositiot valitaan eksplisiittisesti transpositiolistasta; ohjelma ei siirrä ääniä automaattisesti rekisteriin.
 - Harmonia tarkastetaan kaikissa alkamis- ja päättymiskohdissa. Nuotti soi aikavälillä `[alku, loppu)`. Jokainen äänipari tarkastetaan.
 - Oletuskonsonanssit ovat intervalliluokat 0, 3, 4, 7, 8 ja 9. Neljäsosametrin heikot loma- ja sivusävelet voidaan sallia R-rajapinnan `dissonances=TRUE`-valinnalla: asteittainen liike, konsonoivat päätepisteet ja liikkeen ajan paikallaan pysyvä toinen ääni vaaditaan. Pidätyssääntöjä ei ole vielä toteutettu.
 - Käyttöliittymän **Salli epäiskujen intervallit asteikkoliikkeessä** (`allow_weak_steps=TRUE`) hyväksyy dissonoivan intervallin, kun jommankumman äänen kyseinen nuotti on yhtenäisen nousevan tai laskevan asteikkoliikkeen keskellä: tulo ja lähtö ovat kumpikin 1–2 puolisävelaskelta samaan suuntaan ilman taukoja. Intervallin lajia, toisen äänen paikallaan pysymistä tai ympäröivien intervallien konsonanssia ei tällöin vaadita. Sääntö toimii kaikissa äänipareissa 2–4-äänisessä satsissa, eikä hyväksyttyä dissonanssia lasketa harmoniavirheeksi.
 - Epäiskut määritetään oletuksena automaattisesti (`metric_mode='auto'`) ensimmäisen äänen lähdeteeman tahtilajeista ja tahtirajoista. 3/4-, 3/8- ja muissa kolmen yksikön tahdeissa toinen ja kolmas isku ovat heikkoja; 4/4-tahdissa toinen ja neljäs isku ovat heikkoja. 6/8- ja 12/8-tahtien vahvat iskut ovat pisteellisten neljäsosien aluissa; 9/8:ssa ensimmäinen pääisku on vahva ja kaksi seuraavaa heikkoja. Alijaot ovat heikkoja. Teemajaossa metritiedot kohdistetaan teeman alkuun, vajaa alkutahti käsitellään kohotahtina ja tahtilajinvaihdokset huomioidaan. Jos satsi jatkuu lähdeteeman tahtikartan loppua pidemmälle, viimeistä tahtilajia jatketaan.
-- Valinnalla `metric_mode='manual'` voi yhä määrittää oman vahvojen iskujen välin `strong_beat_period`-arvolla neljäsosina ensimmäisen äänen alusta. Arvo 2 vastaa 4/4-tahdin iskuja 1 ja 3; arvo 3 vastaa 3/4-tahdin ensimmäisiä iskuja. Jos suoraan `kaanoni_evaluate`-funktiota kutsuttaessa ei anneta `meter`-tahtikarttaa, käytetään tätä säännöllistä ruudukkoa. Epäiskun nuotti ei saa jatkua seuraavan vahvan iskun yli. Sivusäveliä, hyppyjä tai tauon katkaisemaa liikettä sääntö ei hyväksy.
+- Valinnalla `metric_mode='manual'` voi yhä määrittää oman vahvojen iskujen välin `strong_beat_period`-arvolla neljäsosina ensimmäisen äänen alusta. Arvo 2 vastaa 4/4-tahdin iskuja 1 ja 3; arvo 3 vastaa 3/4-tahdin ensimmäisiä iskuja. Jos suoraan `kaanon_evaluate`-funktiota kutsuttaessa ei anneta `meter`-tahtikarttaa, käytetään tätä säännöllistä ruudukkoa. Epäiskun nuotti ei saa jatkua seuraavan vahvan iskun yli. Sivusäveliä, hyppyjä tai tauon katkaisemaa liikettä sääntö ei hyväksy.
 - Äänenkuljetusrajoitukset (esimerkiksi rinnakkaiskvintit) ja mahdollinen koko sävelluokkajoukon `allowed_sets`-rajaus ovat edelleen voimassa. Optio koskee intervallien harmoniavirheitä; se ei kytke näitä erillisiä rajoja pois.
 - Rinnakkaiset kvintit ja oktaavit tunnistetaan samansuuntaisesta liikkeestä. Edellinen soiva intervalli muistetaan ääniparikohtaisesti myös nuottien päättymistapahtumien yli. MIDI-artikulaation lyhyet katkot eivät siten nollaa kieltoa: oletustoleranssi on 0,125 neljäsosaa (`parallel_gap_tolerance` R-rajapinnassa). Pidempi tauko katkaisee vertailun. Tämä tunnistus on erillinen epäiskudissonanssien hyväksymisestä, eikä harmoniavirheiden salliminen ohita rinnakkaiskieltoa. Rekisteri, suurin hyppy ja valinnainen risteämiskielto ovat ehdottomia sääntöjä. Risteämiskiellossa ääni 1 on ylin.
 - `min_sonorities` määrittää yhteissointien vähimmäislukumäärän. Oletus 0 poistaa lukumäärärajan. Kaksiäänisessä lasketaan eri soivat nuottiparit, myös uusi nuotti aiemmin alkaneen, edelleen soivan nuotin kanssa. Pitkä muuttumaton sointi lasketaan kerran. Saman sävelkorkeuden uudelleen soittaminen on uusi nuotti ja muodostaa uuden parin.
 - Kolmi- ja neliäänisessä `sonority_mode='intervals'` laskee kaikki eri nuottiparit, myös osittaisen yhteissoinnin aikana. `sonority_mode='chords'` laskee tilanteet, joissa kaikki valitun äänimäärän äänet soivat: kolmiäänisessä kolme, neliäänisessä neljä. Kunkin nuottiyhdistelmän lasketaan esiintyvän kerran; pelkkä sävelen päättyminen ei lisää jo lasketun parin määrää. Neljän äänen yhtäaikainen uusi sointu tuottaa yhden sointitapahtuman tai kuusi intervalliparia valinnan mukaan. Luku kertoo nuottiyhdistelmien määrän, ei erilaisten intervalliluokkien määrää. Harmonian hyväksyttävyys ja sallittu virheraja tarkastetaan edelleen erikseen.
 - Sekä lukumäärärajan että kestorajan on täytyttävä. Lukumäärää ei yritetä kasvattaa sävelkorkeuksia korjaamalla, koska korjaukset eivät muuta rytmiä.
 - `min_overlap` vaatii, että kaikki valitut äänet soivat samanaikaisesti vähintään annetun ajan. Tauoilla ei voi kiertää tätä vaatimusta.
-- R-rajapinnassa `allowed_sets` rajaa koko soivan harmonian. Avaimet muodostetaan `kaanoni_pc_key(c(60,64,67))`-funktiolla. Luokitus on transposition suhteen sama; se ei samaista inversioita eikä käytä vanhan ohjelman FNID-tunnuksia. Rajaus koskee myös kahden sävelluokan harmonioita.
+- **Yhteissoivia nuotteja vähintään kummassakin äänessä** (`min_pair_notes`) asettaa oman rajan jokaiselle ääniparille. Kummankin äänen nuoteista lasketaan ne, jotka soivat osan kestostaan toisen äänen kanssa. Jokainen nuotti lasketaan kerran. Yksi pitkä nuotti neljää lyhyttä vasten antaa määriksi 1 ja 4. Arvo 0 poistaa vaatimuksen.
+- R-rajapinnassa `allowed_sets` rajaa koko soivan harmonian. Avaimet muodostetaan `kaanon_pc_key(c(60,64,67))`-funktiolla. Luokitus on transposition suhteen sama; se ei samaista inversioita eikä käytä vanhan ohjelman FNID-tunnuksia. Rajaus koskee myös kahden sävelluokan harmonioita.
 - Yhtenäinen sama kielletty intervalli samassa ääniparissa on yksi harmoniavirhe. Eri ääniparien rikkomukset lasketaan erikseen. Myös mahdollinen kielletty kokonaisjoukko lasketaan erikseen. Raportti näyttää tyypin, ajan, äänet ja nuottirivit.
 
 ## Korjausten toiminta ja haun rajat
@@ -184,7 +197,7 @@ R-rajapinnan vienti tallentaa lisäksi tekstiraportin ja koko tulosolion `.rds`-
 ## Tarkistukset
 
 ```sh
-Rscript tests/test_kaanoni.R
+Rscript tests/test_kaanon.R
 Rscript tests/test_korjaukset.R
 Rscript tests/test_app.R
 Rscript tests/test_search_fairness.R
@@ -204,4 +217,4 @@ Rscript tests/test_diagnostics.R
 Rscript tests/test_phrase_coverage.R
 ```
 
-Testit kattavat teemajaon ja lopputauot, O/I/R/RI-muunnokset, rytmikertoimet, harmoniaa ja rinnakkaisliikettä, tiukan kaanonin korjauksen, 2–4 ääntä sekä MIDI- ja MusicXML-takaisinluvun. Automaattiset testit eivät vielä korvaa MusicXML:n ulkoista nuotinnusohjelmassa tehtävää visuaalista tarkistusta.
+Testit kattavat teemajaon ja lopputauot, O/I/R/RI-muunnokset, rytmikertoimet, harmoniaa ja rinnakkaisliikettä, tiukan kaanonmuodon korjauksen, 2–4 ääntä sekä MIDI- ja MusicXML-takaisinluvun. Automaattiset testit eivät vielä korvaa MusicXML:n ulkoista nuotinnusohjelmassa tehtävää visuaalista tarkistusta.

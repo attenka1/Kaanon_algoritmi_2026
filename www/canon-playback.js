@@ -105,7 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (token !== generation) return;
       silence();
       status.textContent = ' General MIDI -ääntä ei voitu ladata. Tarkista ChordChainin SoundFont-tiedostot.';
-      console.warn('Kaanoniketju General MIDI:', error);
+      console.warn('Kaanonketju General MIDI:', error);
     }
   });
   updateScore();

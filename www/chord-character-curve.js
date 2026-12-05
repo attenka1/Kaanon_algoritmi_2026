@@ -1,6 +1,6 @@
 (() => {
   function bind() {
-    const plot = document.getElementById('kaanoni-character-plot');
+    const plot = document.getElementById('kaanon-character-plot');
     if (!plot || plot.dataset.bound) return;
     plot.dataset.bound = 'true';
     const line = plot.querySelector('polyline');
@@ -16,12 +16,12 @@
         `${left + width * i / divisions},${top + height * (1 - value)}`).join(' '));
       cursor.setAttribute('cx', left + width * keyboardIndex / divisions);
       cursor.setAttribute('cy', top + height * (1 - values[keyboardIndex]));
-      document.getElementById('kaanoni-character-value').textContent =
+      document.getElementById('kaanon-character-value').textContent =
         `${keyboardIndex} % · ${values[keyboardIndex].toFixed(2).replace('.', ',')}`;
     }
 
     function send() {
-      window.Shiny?.setInputValue('browser_kaanoni_character_curve', values.slice(), {priority: 'event'});
+      window.Shiny?.setInputValue('browser_kaanon_character_curve', values.slice(), {priority: 'event'});
     }
 
     function draw(event) {
@@ -45,7 +45,7 @@
     }
 
     plot.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0 || !event.target.closest('.kaanoni-curve-area')) return;
+      if (!event.isPrimary || event.button !== 0 || !event.target.closest('.kaanon-curve-area')) return;
       plot.setPointerCapture(event.pointerId);
       plot.focus();
       draw(event);
@@ -72,7 +72,7 @@
       }
       redraw();
     });
-    document.getElementById('kaanoni-character-reset').addEventListener('click', () => {
+    document.getElementById('kaanon-character-reset').addEventListener('click', () => {
       values.forEach((_, i) => { values[i] = 1 - i / divisions; });
       redraw();
       send();
