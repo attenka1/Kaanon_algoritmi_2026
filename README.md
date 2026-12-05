@@ -14,6 +14,41 @@ Käyttöliittymässä voi ladata MIDI-, MusicXML- tai pakatun MXL-tiedoston, val
 
 Tarvitaan R, Shiny-paketti ja komentopolusta löytyvä Python 3. MusicXML-vienti ei tarvitse Python 3.9:n `math.lcm`- tai `ElementTree.indent`-funktioita, joten myös vanhempi RStudion löytämä Python toimii. Tiedostojen luku ja vienti käyttävät vain Pythonin vakiokirjastoa. Käyttöliittymä tekee haun paikallisessa R-prosessissa, joten se odottaa haun valmistumista aikarajaan asti.
 
+## Haun suorituskyky
+
+**Karsi liian lyhyet yhteissoinnit ajoitusluokittain** ohittaa saman ajoituksen
+peräkkäisiä transpositioita yhdessä, kun edes teemojen kattama yhteinen
+aikaväli ei voi täyttää yhteissoinnin vähimmäiskestoa. Mahdollisille
+ehdokkaille tehdään edelleen kaikki sävelkorkeudesta riippuvat tarkistukset.
+Ensimmäisten hylkäyssyiden jakauma voi muuttua, koska ajoituksen yläraja
+tarkistetaan aiemmin.
+
+**Rinnakkaisia liitostarkistajia** on käytettävissä ratkaisupankkia
+ketjutettaessa macOS:ssä ja Linuxissa. Oletusarvo 1 sopii pienille
+ratkaisupankeille. Isossa pankissa voi kokeilla esimerkiksi arvoa 2 tai 4.
+Jatkot käsitellään samassa vuorottelujärjestyksessä kuin yhden prosessin
+haussa. Aikarajalla ehtivien liitosten määrä voi vaihdella.
+
+C-kiihdytyksen sisältävän hakumoottorin voi asentaa projektin juuresta
+komentorivillä. Asennus edellyttää R:n käyttämää C-kääntäjää.
+
+```sh
+R CMD INSTALL .
+```
+
+Asennettua moottoria voi käyttää R:ssä esimerkiksi kutsulla
+`kaanon::kaanon_generate(teemat, asetukset)`. Shinyssä se otetaan käyttöön
+samassa R-istunnossa ennen käynnistystä:
+
+```r
+Sys.setenv(KAANON_NATIVE = "1")
+shiny::runApp(".")
+```
+
+Asenna paketti uudelleen hakumoottorin lähdekoodin päivityksen jälkeen.
+Tavallinen `shiny::runApp(".")` käyttää projektin R-lähdekoodia, kun
+`KAANON_NATIVE`-ympäristömuuttujaa ei ole asetettu.
+
 ## Säkeet peräkkäisinä kaanoneina
 
 Valinta **Säkeet peräkkäisinä kaksiäänisinä kaanoneina** käsittelee yhden syötemelodian säkeet niiden alkuperäisessä järjestyksessä. Anna **Tahteja säejaksossa**, esimerkiksi 5: säkeet alkavat tahdeista 1, 6, 11 jne. Lopputauot säilyvät jaksoissa. Kokonaan tyhjät jaksot ohitetaan kuten tavallisessa teemajaossa. Valitse monistemmaisesta tiedostosta yksi melodialinja.

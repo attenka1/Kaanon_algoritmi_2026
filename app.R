@@ -22,6 +22,8 @@ kaanon_ui <- function() {
       conditionalPanel('!input.chain_direct',
         numericInput('chain_bank_size','Ratkaisupankin enimmäiskoko',saved$chain_bank_size,min=1,step=1),
         helpText('Muodosta ratkaisut kerää ensin neliäänisen ratkaisupankin.'),
+        if(.Platform$OS.type!='windows') numericInput('chain_workers','Rinnakkaisia liitostarkistajia',
+          saved$chain_workers,min=1,max=32,step=1),
         numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
         saved$chain_per_transition,min=1,step=1),
         actionButton('build_chain','Ketjuta pankin ratkaisut'),
@@ -39,6 +41,8 @@ kaanon_ui <- function() {
     conditionalPanel('!input.single',numericInput('bars','Tahteja teemajaksossa',saved$bars,min=1,step=1)),
     checkboxInput('random_theme_order','Arvo haun alun teemajärjestys',saved$random_theme_order),
     checkboxInput('random_pair_order','Arvo pariehdokkaiden kokeilujärjestys',saved$random_pair_order),
+    checkboxInput('timing_class_pruning','Karsi liian lyhyet yhteissoinnit ajoitusluokittain',
+      saved$timing_class_pruning),
     conditionalPanel('!input.counterpoint_chain',
     selectInput('mode','Haku',c('Kaanon'='canon','Eri teemojen kontrapunkti'='counterpoint'),selected=saved$mode),
     selectInput('voices','Äänimäärä',2:4,selected=saved$voices)),
@@ -413,6 +417,7 @@ server <- function(input,output,session) {
       seconds=search_seconds(),max_candidates=input$candidates,max_results=input$results,
       stop_after_results=isTRUE(input$stop_after_results),
       survey_pairs_first=isTRUE(input$survey_pairs_first),
+      timing_class_pruning=isTRUE(input$timing_class_pruning),
       forbid_same_motion=isTRUE(input$forbid_same_motion),distinct_themes=distinct,
       ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
       onset_classes=onset$classes,onset_catalog=onset$catalog,
@@ -523,11 +528,16 @@ server <- function(input,output,session) {
       showNotification('Tarkista ketjun jaksojen ja säilytettävien ratkaisujen määrät.',type='error')
       return()
     }
+    workers <- if(is.null(input$chain_workers)) 1L else input$chain_workers
+    if(length(workers)!=1L || !is.finite(workers) || workers!=floor(workers) || workers<1L || workers>32L) {
+      showNotification('Anna rinnakkaisten liitostarkistajien määräksi 1–32.',type='error')
+      return()
+    }
     o <- bank$chain_options
     o$seconds <- search_seconds()
     o$max_results <- input$results
     launch_search('kaanon_counterpoint_chain',list(themes=bank$chain_themes,options=o,
-      segments=limits[1L],per_transition=limits[2L],bank=bank,
+      segments=limits[1L],per_transition=limits[2L],bank=bank,workers=workers,
       direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction),
       'Ratkaisupankin nelikoiden ketjutus',
       function(p,progress) progress$set(value=min(1,p$budget_fraction),

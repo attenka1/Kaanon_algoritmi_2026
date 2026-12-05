@@ -1,0 +1,8 @@
+useDynLib(kaanon, .registration = TRUE)
+importFrom(stats, setNames, weighted.mean)
+importFrom(utils, capture.output, combn, head, read.csv, tail, write.csv)
+export(kaanon_notes, kaanon_input, kaanon_read, kaanon_themes, kaanon_options,
+       kaanon_pc_key, kaanon_evaluate, kaanon_rank, kaanon_generate,
+       kaanon_counterpoint_chain, kaanon_search_counterpoint_chain,
+       kaanon_phrase_chain, kaanon_rejection_summary, kaanon_debug,
+       kaanon_export_voices, kaanon_prepare_export, kaanon_write)

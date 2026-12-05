@@ -1,0 +1,11 @@
+^app\.R$
+^R/(chord_chain|settings)\.R$
+^tests$
+^tools$
+^www$
+^output$
+^Kaanon\.Rproj$
+^KONTRAPUNKTIALGORITMI_
+^\.?kaanon(i)?-(asetukset\.json|chordchain-settings\.rds)$
+^examples$
+^R/_disable_autoload\.R$

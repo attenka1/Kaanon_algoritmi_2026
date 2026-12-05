@@ -5,7 +5,7 @@ import tempfile
 import math
 import xml.etree.ElementTree as ET
 
-spec = importlib.util.spec_from_file_location('notation_io',Path(__file__).resolve().parents[1]/'tools'/'notation_io.py')
+spec = importlib.util.spec_from_file_location('notation_io',Path(__file__).resolve().parents[1]/'inst'/'notation_io.py')
 io = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(io)
 old_lcm = getattr(math,'lcm',None)

@@ -13,7 +13,10 @@ write_atomic <- function(value,name) {
 }
 write_atomic(Sys.getpid(),'pid.rds')
 status <- tryCatch({
-  source(file.path(root,'R','kaanon.R'))
+  engine <- if(Sys.getenv('KAANON_NATIVE')=='1') asNamespace('kaanon') else {
+    source(file.path(root,'R','kaanon.R'),local=TRUE)
+    environment()
+  }
   job <- readRDS(file.path(folder,'request.rds'))
   last_owner_check <- -Inf
   cancel <- function() {
@@ -31,6 +34,6 @@ status <- tryCatch({
       if(dir.exists(folder)) write_atomic(p,'progress.rds')
     }
   }
-  list(result=do.call(job$method,c(job$args,list(progress=progress,cancel=cancel))))
+  list(result=do.call(get(job$method,envir=engine),c(job$args,list(progress=progress,cancel=cancel))))
 },error=function(e) list(error=conditionMessage(e)))
 if(dir.exists(folder)) write_atomic(status,'result.rds')

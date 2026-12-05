@@ -1,0 +1,12 @@
+Package: kaanon
+Type: Package
+Title: Search for Canons and Counterpoint
+Version: 0.1.0
+Authors@R: person("Atte", "Tenkanen", role = c("aut", "cre"), email = "218146514+attenka1@users.noreply.github.com")
+Description: Searches for two- to four-voice musical canons, counterpoints,
+    and their continuations. Imports and exports MIDI and MusicXML.
+License: Proprietary
+Encoding: UTF-8
+ByteCompile: yes
+SystemRequirements: Python 3 (for notation import and export)
+Imports: parallel, stats, utils
