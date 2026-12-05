@@ -132,7 +132,8 @@ kaanon_ui <- function() {
     uiOutput('bank_variant_coverage'),
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
-    selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
+    selectizeInput('selected','Tarkasteltava ratkaisu',choices=character(),
+      options=list(maxOptions=100L)),
     numericInput('playback_tempo','Esikuuntelun tempo (neljäsosaa/min)',saved$playback_tempo,min=10,max=300,step=1),
     selectInput('canon_gm_program','Toiston General MIDI -soitin',
       c('Jouset'='48','Hitaat jouset'='49','Viulu'='40','Sello'='42',
@@ -668,8 +669,8 @@ server <- function(input,output,session) {
   observeEvent(result(),{
     r <- result()
     choices <- as.character(seq_along(r$results))
-    updateSelectInput(session,'selected',choices=choices,
-      selected=if(length(choices)>0) choices[1] else character())
+    updateSelectizeInput(session,'selected',choices=choices,server=TRUE,
+      selected=if(length(choices)>0) choices[1L] else character())
   })
   selected <- reactive({
     r <- result()
