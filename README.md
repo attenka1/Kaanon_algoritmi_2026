@@ -14,6 +14,29 @@ Käyttöliittymässä voi ladata MIDI-, MusicXML- tai pakatun MXL-tiedoston, val
 
 Tarvitaan R, Shiny-paketti ja komentopolusta löytyvä Python 3. MusicXML-vienti ei tarvitse Python 3.9:n `math.lcm`- tai `ElementTree.indent`-funktioita, joten myös vanhempi RStudion löytämä Python toimii. Tiedostojen luku ja vienti käyttävät vain Pythonin vakiokirjastoa. Käyttöliittymä tekee haun paikallisessa R-prosessissa, joten se odottaa haun valmistumista aikarajaan asti.
 
+## Hakujen palauttaminen
+
+Shiny tallentaa syötteen ja hakutulokset projektin `output/searches/`-kansioon.
+Selainikkunan sulkeminen tai yhteyden katkeaminen ei pysäytä hakua. Kun avaat
+sovelluksen uudelleen, uusin haku tai sen tulokset avautuvat automaattisesti.
+Aiemmat haut löytyvät kohdasta **Tallennetut haut**.
+
+Ratkaisu- ja ratkaisupankkihaku tallentaa ensimmäisen hyväksytyn ratkaisun sekä
+sen jälkeen uusia ratkaisuja noin viiden sekunnin välein. Jos hakuprosessi
+keskeytyy ennen lopputuloksen tallennusta, sovellus voi palauttaa viimeksi
+tallennetut osatulokset. **Pysäytä generointi** tallentaa tavallisen
+ratkaisuhaun tai ratkaisupankin generoinnin hakutilan tulosten lisäksi.
+Valitse **Jatka pysäytettyä hakua**, kun pysäytys on valmistunut. Voit myös
+avata aiemman haun kohdasta **Tallennetut haut** ja jatkaa siitä.
+
+Jatko käyttää alkuperäistä syötettä, hakujärjestystä ja sääntöjä. Aiemmat
+ratkaisut ja laskurit säilyvät. Alkuperäinen aika- ja ehdokasraja antaa
+jokaiselle jatkoajolle uuden budjetin. Sama toiminto on käytettävissä, jos
+haku jäi kesken näihin rajoihin. Jatkaminen edellyttää tallennettua
+hakutilaa, joka syntyy hallitussa pysäytyksessä tai haun päättyessä
+rajaan. Suorasta ketjuhausta, pankin liitoshausta ja vanhoista hauista
+voi avata tallennetut tulokset.
+
 ## Haun suorituskyky
 
 **Karsi liian lyhyet yhteissoinnit ajoitusluokittain** ohittaa saman ajoituksen
@@ -36,18 +59,13 @@ komentorivillä. Asennus edellyttää R:n käyttämää C-kääntäjää.
 R CMD INSTALL .
 ```
 
-Asennettua moottoria voi käyttää R:ssä esimerkiksi kutsulla
-`kaanon::kaanon_generate(teemat, asetukset)`. Shinyssä se otetaan käyttöön
-samassa R-istunnossa ennen käynnistystä:
-
-```r
-Sys.setenv(KAANON_NATIVE = "1")
-shiny::runApp(".")
-```
-
-Asenna paketti uudelleen hakumoottorin lähdekoodin päivityksen jälkeen.
-Tavallinen `shiny::runApp(".")` käyttää projektin R-lähdekoodia, kun
-`KAANON_NATIVE`-ympäristömuuttujaa ei ole asetettu.
+Asennettua tavukäännettyä moottoria voi käyttää R:ssä kutsulla
+`kaanon::kaanon_generate(teemat, asetukset)`. Shiny käyttää asennetun
+paketin C-rutiineja automaattisesti ja lukee hakulogiikan projektin
+lähdekoodista. Voit vertailla puhdasta R-toteutusta asettamalla ennen
+käynnistystä `Sys.setenv(KAANON_NATIVE = "0")`. Palauta automaattinen valinta
+kutsulla `Sys.unsetenv("KAANON_NATIVE")`. Asenna paketti uudelleen, kun
+sen C-lähdekoodia päivitetään.
 
 ## Säkeet peräkkäisinä kaanoneina
 
@@ -95,9 +113,27 @@ Valitse sivupalkista **Neliääninen kontrapunktiketju**. Aseta **Ratkaisupankin
 
 **Arvo pariehdokkaiden kokeilujärjestys** arpoo teemamuotojen, rytmikertoimien, viiveiden ja transpositioiden kokeilujärjestyksen uuden osahaun alussa. Keskeneräinen osahaku jatkaa samalla järjestyksellä seuraavalla vuorolla.
 
-Kun mukana on sekä `O / 1x` että muunnettuja aloituksia, haku varaa ensimmäiset 60 % muunnoshaun ajasta alkuperäisten aloitusten jatkamiseen. Sen jälkeen se suosii muunnettuja aloituksia, joihin löydetyt nelikot päättyvät. Viimeiset 10 % on auki kaikille aloituksille. Haku siirtyy seuraavaan vaiheeseen aiemmin, jos edellisen vaiheen aloitukset on käyty loppuun. Jokainen aloitus jatkaa siitä, mihin sen edellinen hakuvuoro jäi. Aika- ja ehdokasraja koskevat koko hakua.
+Ratkaisupankin haku vuorottelee heti alusta kaikkien sallittujen aloitusvarianttien välillä. Jokainen aloitus jatkaa siitä, mihin sen edellinen hakuvuoro jäi. Aika- ja ehdokasraja koskevat koko hakua. Jos löydettyjä nelikoita on enemmän kuin pankkiin mahtuu, pankki säilyttää vuorotellen eri aloitusten ratkaisuja ja suosii kunkin aloituksen kohdalla eri lopetuksia. **Ratkaisupankin teemavariantit** näyttää hakuvuoron saaneiden aloitusten määrän sekä pankissa olevien nelikkojen aloitukset ja yksiselitteiset lopetukset.
 
 Valitse sen jälkeen tavoitepituus ja **Vapaa**, **Kasvava** tai **Vähenevä** sävelmäärä. **Ketjuta pankin ratkaisut** käyttää viimeksi luotua pankkia, joten voit kokeilla eri suuntia ilman uutta kontrapunktihakua. Kasvava ja vähenevä vaativat tiukan eron jokaisen kahden peräkkäisen nelikon välillä. Määrä on kunkin alkuperäisen nelikon nuottiesiintymien määrä ennen yhteisen teeman yhdistämistä. Tulostaulukko näyttää määrät järjestyksessä.
+
+**Salli yli neljä yhtäaikaista ääntä liitoksissa** antaa uuden nelikon
+kolmelle muulle äänelle omat äänipaikat. Yhteinen teema kirjoitetaan kerran.
+Yhdistelmä tarkistetaan kokonaisuutena, vaikka uusi nelikko päättyisi ennen
+aiemman satsin loppua. Harmoniavirhebudjetti on yhden nelikon raja kerrottuna
+ketjun jaksojen määrällä. Yhteissoinnin vähimmäiskestoon lasketaan kohdat,
+joissa soi vähintään neljä ääntä. Äänten risteämiskielto ja ääniparien
+yhteissoivien nuottien vähimmäismäärä tarkistetaan nelikkoja luotaessa.
+Tulostaulukko näyttää yhtä aikaa soivien äänten enimmäismäärän.
+
+**Salli liitokset äänten taukoihin** sallii seuraavan nelikon nuotteja aiemman
+nelikon äänen taukoihin, kun saman äänipaikan nuotit mahtuvat soimaan
+peräkkäin. Ohjelma tarkistaa sävelhypyt myös silloin, kun ääni palaa
+uuden nelikon nuotista aiemman nelikon seuraavaan nuottiin. Koko yhdistetyn
+katkelman ja sijoitetun nelikon musiikkisäännöt tarkistetaan, ja eri
+nelikoiden yhteissoinnille sovelletaan liitoskohdassa yhden nelikon
+harmoniavirherajaa. Valinnan voi ottaa käyttöön myös valmiin pankin
+ketjutuksessa.
 
 Ketjutus pitää rajatun määrän vaihtoehtoja varianttien välisille siirtymille. Esimerkiksi nelikko, joka päättyy varianttiin `T3 / RI / 2x`, hakee jatkoa nelikoista, jotka alkavat juuri sillä muodolla ja rytmikertoimella. Tavoitepituuden jäädessä saavuttamatta sovellus näyttää pisimmät löydetyt ketjut tai yksittäiset nelikot. **Näytä ratkaisupankki** palauttaa alkuperäiset hakutulokset. Diagnostiikka näyttää varianttisiirtymien kattavuuden ja liitosyritysten määrän.
 

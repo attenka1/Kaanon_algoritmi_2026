@@ -201,8 +201,14 @@ def midi_write(path,notes,labels,num,den,tempo):
         text = label['text'].encode('utf-8')
         events.append((round(float(label['onset'])*ppq),0,b'\xff\x06'+putvlq(len(text))+text))
     tracks = [track(events)]
-    for voice in sorted({n['voice'] for n in notes}):
-        events = []; channel = voice-1
+    voices = sorted({n['voice'] for n in notes})
+    for index, voice in enumerate(voices):
+        # Keep each stem on a separate port/channel, avoiding GM percussion.
+        port, channel = divmod(index, 15)
+        channel += channel >= 9
+        if port > 127:
+            raise ValueError('Too many voices for MIDI port addressing')
+        events = [(0, -1, bytes([0xff, 0x21, 1, port]))] if len(voices) > 15 else []
         for n in notes:
             if n['voice']!=voice: continue
             start = round(n['onset']*ppq); end = round((n['onset']+n['duration'])*ppq)

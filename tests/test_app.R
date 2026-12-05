@@ -1,6 +1,8 @@
 old_settings_path <- getOption('kaanon.settings_file')
 test_settings_path <- tempfile()
-options(kaanon.settings_file=test_settings_path)
+old_archive <- getOption('kaanon.search_archive')
+test_archive <- tempfile()
+options(kaanon.settings_file=test_settings_path,kaanon.search_archive=test_archive)
 stopifnot(is.function(shiny::as.shiny.appobj(getwd())$serverFuncSource()))
 source('app.R')
 await_search <- function(session,job) {
@@ -90,10 +92,12 @@ shiny::testServer(server, {
   bank <- result()
   stopifnot(bank$options$voices==4L,bank$options$mode=='counterpoint',length(bank$results)>0L,
     is.null(bank$chain),all(vapply(bank$results,function(r) setequal(r$notes$voice,1:4),logical(1))))
-  session$setInputs(build_chain=1,chain_direction='any')
+  stopifnot(identical(bank$stats$opening_phases,'balanced'),
+    grepl('Ratkaisupankin teemavariantit',output$bank_variant_coverage$html,fixed=TRUE))
+  session$setInputs(build_chain=1,chain_direction='any',join_in_rests=TRUE)
   await_search(session,search_job)
   r <- result()
-  stopifnot(r$status=='counterpoint_chain_complete',r$chain$longest==3L)
+  stopifnot(r$status=='counterpoint_chain_complete',r$chain$longest==3L,isTRUE(r$options$join_in_rests))
   session$setInputs(selected='1')
   stopifnot(selected()$segment_count==3L,grepl('Ketjuhaussa',output$status,fixed=TRUE))
   session$setInputs(extend_bank=1)
@@ -126,7 +130,74 @@ shiny::testServer(server, {
   stopifnot(stopped$status=='user_stop',stopped$diagnostics$termination=='user_stop',
     is.infinite(stopped$options$seconds))
 })
+# Closing the first browser session leaves the worker and its archive alive.
+live_folder <- NULL
+reconnect_archive <- tempfile()
+options(kaanon.search_archive=reconnect_archive)
+shiny::testServer(server, {
+  session$setInputs(file=list(name='chain-input.musicxml',datapath=melody),
+    source_voices='1',single=FALSE,bars=1,mode='canon',voices='2',
+    phrase_chain=FALSE,counterpoint_chain=FALSE,search_no_limit=TRUE,
+    factors='1',delay_min=1,delay_max=300,delay_step=1,
+    transpositions=paste(c(7,-100:100),collapse=','),low=0,high=127,overlap=0,
+    errors=100,parallels=FALSE,crossing=FALSE,leap=127,repair=FALSE,
+    repair_mode='strict',shift=2,changes=4,nodes=100,seconds=3,candidates=1000000,results=10)
+  session$setInputs(run=1)
+  live_folder <<- search_job()$folder
+  stopifnot(length(live_folder)==1L)
+  deadline <- Sys.time()+8
+  while(!file.exists(file.path(live_folder,'partial.rds'))) {
+    final <- file.path(live_folder,'result.rds')
+    if(file.exists(final)) stop('Expected a partial result. ',readRDS(final)$error)
+    if(Sys.time()>=deadline) stop('No checkpoint. Last progress: ',
+      paste(capture.output(str(readRDS(file.path(live_folder,'progress.rds')))),collapse=' '))
+    Sys.sleep(0.02)
+  }
+})
+stopifnot(dir.exists(live_folder),!file.exists(file.path(live_folder,'stop')))
+shiny::testServer(server, {
+  session$flushReact()
+  stopifnot(identical(search_job()$folder,live_folder),nrow(loaded()$notes)>0L)
+  session$setInputs(stop_search=1)
+  await_search(session,search_job)
+  stopifnot(result()$status=='user_stop',length(result()$results)>0L)
+})
+shiny::testServer(server, {
+  session$flushReact()
+  saved <- readRDS(file.path(live_folder,'result.rds'))$result
+  stopifnot(is.null(search_job()),identical(result()$results,saved$results),nrow(loaded()$notes)>0L,
+    identical(resumable_folder(),live_folder))
+  session$setInputs(resume_search=1)
+  resumed_folder <- search_job()$folder
+  stopifnot(resumed_folder!=live_folder)
+  deadline <- Sys.time()+8
+  repeat {
+    path <- file.path(resumed_folder,'progress.rds')
+    if(file.exists(path) && readRDS(path)$tested>saved$tested) break
+    final <- file.path(resumed_folder,'result.rds')
+    if(file.exists(final)) {
+      finished <- readRDS(final)
+      stop('Continuation finished before advancing. ',finished$error,finished$result$status)
+    }
+    if(Sys.time()>=deadline) stop('Continuation did not advance from ',saved$tested,
+      '. Last progress: ',paste(capture.output(str(if(file.exists(path)) readRDS(path))),collapse=' '))
+    Sys.sleep(0.02)
+  }
+  session$setInputs(stop_search=1)
+  await_search(session,search_job)
+  stopifnot(result()$tested>saved$tested,result()$found_total>=saved$found_total,
+    file.exists(file.path(live_folder,'checkpoint.rds')))
+})
+# Recover the real worker checkpoint when the final result is unavailable.
+saveRDS(list(error='Interrupted'),file.path(live_folder,'result.rds'))
+shiny::testServer(server, {
+  session$flushReact()
+  session$setInputs(saved_search=basename(live_folder),restore_search=1)
+  await_search(session,search_job)
+  stopifnot(result()$diagnostics$termination=='interrupted',length(result()$results)>0L)
+})
 unlink(folder,recursive=TRUE)
 
 unlink(test_settings_path)
-options(kaanon.settings_file=old_settings_path)
+unlink(c(test_archive,reconnect_archive),recursive=TRUE)
+options(kaanon.settings_file=old_settings_path,kaanon.search_archive=old_archive)

@@ -11,7 +11,7 @@ kaanon_setting_defaults <- function() list(
   candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,
   survey_pairs_first=FALSE,timing_class_pruning=FALSE,forbid_same_motion=FALSE,distinct_themes=FALSE,
   counterpoint_chain=FALSE,chain_direct=FALSE,chain_segments=4,chain_per_transition=24,
-  chain_bank_size=500,chain_workers=1,chain_direction='any',
+  chain_bank_size=500,chain_workers=1,join_in_rests=FALSE,variable_chain_voices=FALSE,chain_direction='any',
   out_num=4,out_den='4',tempo=60,playback_tempo=60,gap=1)
 
 kaanon_rhythm_factors <- function() c('1/3'=1/3,'0.5'=1/2,'2/3'=2/3,'1'=1,'3/2'=3/2,'2'=2)

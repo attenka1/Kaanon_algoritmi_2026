@@ -9,13 +9,17 @@ write_atomic <- function(value,name) {
   path <- file.path(folder,name)
   temporary <- paste0(path,'.tmp')
   saveRDS(value,temporary)
-  file.rename(temporary,path)
+  if(!file.rename(temporary,path)) stop(paste('Tallennus epäonnistui:',path))
 }
 write_atomic(Sys.getpid(),'pid.rds')
 status <- tryCatch({
-  engine <- if(Sys.getenv('KAANON_NATIVE')=='1') asNamespace('kaanon') else {
-    source(file.path(root,'R','kaanon.R'),local=TRUE)
-    environment()
+  engine <- new.env()
+  source(file.path(root,'R','kaanon.R'),local=engine)
+  native_mode <- Sys.getenv('KAANON_NATIVE',unset='auto')
+  if(native_mode=='1' || (native_mode=='auto' && requireNamespace('kaanon',quietly=TRUE))) {
+    native <- asNamespace('kaanon')
+    for(symbol in c('C_kaanon_active_rows','C_kaanon_pair_rules'))
+      engine[[symbol]] <- get(symbol,envir=native,inherits=FALSE)
   }
   job <- readRDS(file.path(folder,'request.rds'))
   last_owner_check <- -Inf
@@ -34,6 +38,20 @@ status <- tryCatch({
       if(dir.exists(folder)) write_atomic(p,'progress.rds')
     }
   }
-  list(result=do.call(get(job$method,envir=engine),c(job$args,list(progress=progress,cancel=cancel))))
+  callbacks <- list(progress=progress,cancel=cancel)
+  if(job$method=='kaanon_generate') {
+    callbacks$save_partial <- function(value) write_atomic(value,'partial.rds')
+    if(job$kind=='main') {
+      callbacks$save_checkpoint <- function(state)
+        write_atomic(list(version=1L,state=state),'checkpoint.rds')
+      if(!is.null(job$resume_from)) {
+        previous <- readRDS(file.path(dirname(folder),basename(job$resume_from),'checkpoint.rds'))
+        if(!identical(previous$version,1L) || is.null(previous$state))
+          stop('Tallennettu hakutila ei sovi tähän ohjelmaversioon.')
+        callbacks$resume_checkpoint <- previous$state
+      }
+    }
+  }
+  list(result=do.call(get(job$method,envir=engine),c(job$args,callbacks)))
 },error=function(e) list(error=conditionMessage(e)))
 if(dir.exists(folder)) write_atomic(status,'result.rds')

@@ -10,6 +10,10 @@ kaanon_ui <- function() {
     fileInput('file','MIDI tai MusicXML',accept=c('.mid','.midi','.xml','.musicxml','.mxl')),
     actionButton('run','Muodosta ratkaisut',class='btn-primary'),
     actionButton('stop_search','Pysäytä generointi'),
+    actionButton('resume_search','Jatka pysäytettyä hakua'),
+    tags$details(tags$summary('Tallennetut haut'),
+      selectInput('saved_search','Haku',choices=character()),
+      actionButton('restore_search','Avaa tallennettu haku')),
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
     checkboxInput('counterpoint_chain','Neliääninen kontrapunktiketju',saved$counterpoint_chain),
     conditionalPanel('input.counterpoint_chain',
@@ -17,11 +21,14 @@ kaanon_ui <- function() {
       conditionalPanel('input.chain_direct',
         helpText('Muodosta ratkaisut etsii ketjun suoraan. Sävelmäärä on toive, ja kutakin liitosta varten kokeillaan enintään viittä kelvollista jatkoa.')),
       numericInput('chain_segments','Jaksoja ketjussa',saved$chain_segments,min=2,step=1),
+      checkboxInput('variable_chain_voices','Salli yli neljä yhtäaikaista ääntä liitoksissa',saved$variable_chain_voices),
+      conditionalPanel('!input.variable_chain_voices',
+        checkboxInput('join_in_rests','Salli liitokset äänten taukoihin',saved$join_in_rests)),
       selectInput('chain_direction','Sävelmäärä nelikosta toiseen',
         c('Vapaa'='any','Kasvava'='increasing','Vähenevä'='decreasing'),selected=saved$chain_direction),
       conditionalPanel('!input.chain_direct',
         numericInput('chain_bank_size','Ratkaisupankin enimmäiskoko',saved$chain_bank_size,min=1,step=1),
-        helpText('Muodosta ratkaisut kerää ensin neliäänisen ratkaisupankin.'),
+        helpText('Muodosta ratkaisut hakee nelikoita eri aloitusvarianteilla vuorotellen.'),
         if(.Platform$OS.type!='windows') numericInput('chain_workers','Rinnakkaisia liitostarkistajia',
           saved$chain_workers,min=1,max=32,step=1),
         numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
@@ -122,6 +129,7 @@ kaanon_ui <- function() {
     p('Aika-arvot mitataan neljasosina. MIDI-sävelkorkeus 60 = keski-C. Alkuperäinen syöte säilyy ennallaan.'),
     h4('Syöte'),verbatimTextOutput('input_summary'),
     h4('Haun tulos'),p('Haun aikana mittari näyttää vaiheen, ajan, nykyisen lähtöteeman, tutkitut ehdokkaat ja ratkaisujen määrän. Palkki näyttää käytetyn ajan osuuden, kun aikaraja on käytössä.'),p('Haku vuorottelee lähtöteemojen välillä ja etsii ensin ilman sävelkorjauksia toimivat vaihtoehdot. Korjausaika jaetaan sen jälkeen ehdokkaiden kesken. Aikaraja voi jättää haun kesken.'),verbatimTextOutput('status'),tableOutput('summary'),
+    uiOutput('bank_variant_coverage'),
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
     selectInput('selected','Tarkasteltava ratkaisu',choices=character()),
@@ -205,16 +213,21 @@ server <- function(input,output,session) {
     x <- suppressWarnings(as.numeric(trimws(strsplit(s,',',fixed=TRUE)[[1]])))
     validate(need(length(x)>0 && all(is.finite(x)),'Anna pilkuilla erotetut luvut.')); x
   }
+  archived_upload <- reactiveVal(NULL)
+  current_upload <- reactive(if(is.null(input$file)) archived_upload() else input$file)
   loaded <- reactive({
-    req(input$file)
+    upload <- current_upload()
+    req(!is.null(upload))
     # Shiny tallentaa liitteen ilman paatetta: sailyta muoto lukijaa varten.
-    ext <- tools::file_ext(input$file$name); p <- tempfile(fileext=paste0('.',ext))
-    on.exit(unlink(p)); file.copy(input$file$datapath,p)
-    vs <- if(nzchar(trimws(input$source_voices))) parse_numbers(input$source_voices) else NULL
+    ext <- tools::file_ext(upload$name); p <- tempfile(fileext=paste0('.',ext))
+    on.exit(unlink(p)); file.copy(upload$datapath,p)
+    selection <- input$source_voices
+    vs <- if(!is.null(selection) && nzchar(trimws(selection))) parse_numbers(selection)
     kaanon_read(p,vs)
   })
   output$input_summary <- renderPrint({
-    a <- loaded(); t <- kaanon_themes(a,if(!isTRUE(input$counterpoint_chain) && isTRUE(input$phrase_chain)) input$phrase_bars else if(input$single) NULL else input$bars)
+    a <- loaded(); t <- kaanon_themes(a,if(!isTRUE(input$counterpoint_chain) && isTRUE(input$phrase_chain)) input$phrase_bars else if(isTRUE(input$single)) NULL else input$bars)
+    cat(current_upload()$name,'\n')
     cat(nrow(a$notes),'nuottia;',length(t),'teemaa; aanet',paste(unique(a$notes$voice),collapse=', '),'\n')
     if(!is.null(a$midi_ppq)) cat('MIDI-tikkejä neljäsosaa kohti:',a$midi_ppq,'\n')
     cat('Tahtilajit:',paste(unique(paste(a$measures$numerator,a$measures$denominator,sep='/')),collapse=', '),'\n')
@@ -244,36 +257,126 @@ server <- function(input,output,session) {
 
   search_job <- reactiveVal(NULL)
   bank_result <- reactiveVal(NULL)
+  resumable_folder <- reactiveVal(NULL)
   generation_id <- reactiveVal(0L)
+  chain_view <- reactiveVal(NULL)
+  extra_bank <- reactiveVal(NULL)
+  archive <- getOption('kaanon.search_archive',file.path(.kaanon_root,'output','searches'))
+  search_folders <- function() {
+    if(!dir.exists(archive)) return(character())
+    folders <- list.dirs(archive,full.names=TRUE,recursive=FALSE)
+    sort(folders[file.exists(file.path(folders,'request.rds'))],decreasing=TRUE)
+  }
+  refresh_searches <- function(folder=NULL) {
+    folders <- search_folders()
+    ids <- basename(folders)
+    updateSelectInput(session,'saved_search',choices=setNames(ids,ids),
+      selected=if(!is.null(folder)) basename(folder) else head(ids,1L))
+  }
+  read_search <- function(folder,name) {
+    path <- file.path(folder,name)
+    if(file.exists(path)) tryCatch(readRDS(path),error=function(e) NULL)
+  }
 
   worker_exited <- function(job) {
     pid_path <- file.path(job$folder,'pid.rds')
     if(!file.exists(pid_path)) return(as.numeric(Sys.time()-job$started,units='secs')>15)
     !isTRUE(tools::pskill(readRDS(pid_path),signal=0L))
   }
-  launch_search <- function(method,args,message,on_progress,on_done) {
+  attach_search <- function(folder,request) {
+    bar <- shiny::Progress$new(session)
+    bar$set(value=0,message=request$message)
+    search_job(list(folder=folder,started=file.info(file.path(folder,'request.rds'))$mtime,
+      progress=bar,request=request))
+  }
+  launch_search <- function(method,args,message,kind='main',chain_options=NULL,resume_from=NULL) {
     if(!is.null(search_job())) {
       showNotification('Haku on jo käynnissä.',type='message')
       return(invisible(FALSE))
     }
-    folder <- tempfile('kaanon-search-')
-    dir.create(folder,mode='0700')
-    saveRDS(list(method=method,args=args),file.path(folder,'request.rds'))
+    folder <- tempfile(paste0(format(Sys.time(),'%Y-%m-%d_%H-%M-%OS6_')),tmpdir=archive)
+    request <- list(method=method,args=args,message=message,kind=kind,chain_options=chain_options,
+      resume_from=if(!is.null(resume_from)) basename(resume_from),
+      previous=if(kind!='main') list(bank=bank_result(),extra=extra_bank(),view=chain_view(),run=generation_id()))
+    tryCatch({
+      dir.create(archive,mode='0700',recursive=TRUE,showWarnings=FALSE)
+      dir.create(folder,mode='0700',showWarnings=FALSE)
+      upload <- if(is.null(resume_from)) current_upload() else {
+        previous_upload <- read_search(resume_from,'request.rds')$upload
+        if(!is.null(previous_upload)) list(name=previous_upload$name,
+          datapath=file.path(resume_from,previous_upload$file))
+      }
+      if(!is.null(upload)) {
+        archived_name <- paste0('source.',tools::file_ext(basename(upload$name)))
+        if(!file.copy(upload$datapath,file.path(folder,archived_name)))
+          stop('Syötetiedostoa ei voitu tallentaa.')
+        request$upload <- list(name=upload$name,file=archived_name)
+      }
+      saveRDS(request,file.path(folder,'request.tmp'))
+      if(!file.rename(file.path(folder,'request.tmp'),file.path(folder,'request.rds')))
+        stop('Hakupyyntöä ei voitu tallentaa.')
+    },error=function(e) {
+      showNotification(paste('Hakua ei käynnistetty.',conditionMessage(e)),type='error')
+    })
+    if(!file.exists(file.path(folder,'request.rds'))) return(invisible(FALSE))
     runner <- file.path(R.home('bin'),'Rscript')
     log <- file.path(folder,'worker.log')
     started <- tryCatch(system2(runner,shQuote(c('--vanilla',file.path(.kaanon_root,'tools','search_worker.R'),
       .kaanon_root,folder,Sys.getpid())),stdout=log,stderr=log,wait=FALSE),error=function(e) 127L)
-    if(started!=0L) {
-      unlink(folder,recursive=TRUE)
-      showNotification('Hakuprosessin käynnistys epäonnistui.',type='error')
-      return(invisible(FALSE))
-    }
-    bar <- shiny::Progress$new(session)
-    bar$set(value=0,message=message)
-    search_job(list(folder=folder,started=Sys.time(),progress=bar,
-      on_progress=on_progress,on_done=on_done))
+    if(started!=0L)
+      saveRDS(list(error='Hakuprosessin käynnistys epäonnistui.'),file.path(folder,'result.rds'))
+    refresh_searches(folder)
+    attach_search(folder,request)
     invisible(TRUE)
   }
+  restore_search <- function(folder) {
+    request <- read_search(folder,'request.rds')
+    if(is.null(request)) {
+      showNotification('Tallennettua hakua ei voitu lukea.',type='error')
+      return()
+    }
+    if(!is.null(request$upload))
+      archived_upload(list(name=request$upload$name,datapath=file.path(folder,request$upload$file)))
+    else archived_upload(NULL)
+    previous <- request$previous
+    if(!is.null(previous)) {
+      generation_id(previous$run)
+      bank_result(previous$bank)
+      extra_bank(previous$extra)
+      chain_view(previous$view)
+    }
+    finished <- read_search(folder,'result.rds')
+    if(!is.null(finished$result)) apply_search_result(request,finished$result,folder)
+    else attach_search(folder,request)
+  }
+  observeEvent(TRUE,{
+    folders <- search_folders()
+    refresh_searches()
+    if(length(folders)) restore_search(folders[1L])
+  },once=TRUE,priority=10)
+  observeEvent(input$restore_search,{
+    folders <- search_folders()
+    at <- match(input$saved_search,basename(folders))
+    if(!length(at) || is.na(at)) return()
+    if(!is.null(search_job())) search_job()$progress$close()
+    search_job(NULL)
+    restore_search(folders[at])
+  })
+  observeEvent(input$resume_search,{
+    if(!is.null(search_job())) {
+      showNotification('Pysäytä ensin käynnissä oleva haku.',type='message')
+      return()
+    }
+    folder <- resumable_folder()
+    if(is.null(folder) || !file.exists(file.path(folder,'checkpoint.rds'))) {
+      showNotification('Avaa Tallennetut haut -kohdasta haku, jolla on jatkamiseen tarvittava hakutila.',
+        type='message')
+      return()
+    }
+    request <- read_search(folder,'request.rds')
+    launch_search(request$method,request$args,'Jatketaan tallennetusta hakukohdasta',
+      chain_options=request$chain_options,resume_from=folder)
+  })
   observeEvent(input$stop_search,{
     job <- search_job()
     if(is.null(job) || file.exists(file.path(job$folder,'result.rds'))) return()
@@ -284,34 +387,34 @@ server <- function(input,output,session) {
     job <- search_job()
     if(is.null(job)) return()
     result_path <- file.path(job$folder,'result.rds')
-    if(file.exists(result_path) || worker_exited(job)) {
-      finished <- if(file.exists(result_path)) readRDS(result_path) else {
+    finished <- if(file.exists(result_path)) read_search(job$folder,'result.rds')
+    if(!is.null(finished) || worker_exited(job)) {
+      if(is.null(finished)) {
         log <- file.path(job$folder,'worker.log')
         details <- if(file.exists(log)) tail(readLines(log,warn=FALSE),3L) else character()
-        list(error=paste(c('Hakuprosessi päättyi ilman tulosta.',details),collapse=' '))
+        finished <- list(error=paste(c('Hakuprosessi päättyi ilman tulosta.',details),collapse=' '))
       }
       job$progress$close()
       search_job(NULL)
-      unlink(job$folder,recursive=TRUE)
-      if(!is.null(finished$error)) showNotification(finished$error,type='error',duration=NULL)
-      else job$on_done(finished$result)
+      if(!is.null(finished$error)) {
+        partial <- read_search(job$folder,'partial.rds')
+        if(!is.null(partial)) {
+          apply_search_result(job$request,partial)
+          showNotification('Haku keskeytyi. Viimeksi tallennetut osatulokset palautettiin.',duration=NULL)
+        } else showNotification(finished$error,type='error',duration=NULL)
+      } else apply_search_result(job$request,finished$result,job$folder)
       return()
     }
-    progress_path <- file.path(job$folder,'progress.rds')
-    if(!file.exists(file.path(job$folder,'stop')) && file.exists(progress_path))
-      job$on_progress(readRDS(progress_path),job$progress)
-    invalidateLater(150,session)
-  })
-  session$onSessionEnded(function() {
-    job <- isolate(search_job())
-    if(is.null(job)) return()
-    file.create(file.path(job$folder,'stop'))
-    cleanup <- function() {
-      if(file.exists(file.path(job$folder,'result.rds')) || worker_exited(job))
-        unlink(job$folder,recursive=TRUE)
-      else later::later(cleanup,0.5)
+    if(!file.exists(file.path(job$folder,'stop'))) {
+      p <- read_search(job$folder,'progress.rds')
+      if(!is.null(p)) {
+        if(job$request$method=='kaanon_search_counterpoint_chain') format_direct_progress(p,job$progress)
+        else if(job$request$kind=='join') job$progress$set(value=min(1,p$budget_fraction),
+          detail=sprintf('Jaksoja %d\nLiitosyrityksiä %d',p$chain_segments,p$joins))
+        else format_search_progress(p,job$progress)
+      }
     }
-    later::later(cleanup,0.5)
+    invalidateLater(150,session)
   })
 
   format_direct_progress <- function(p,progress) {
@@ -350,6 +453,11 @@ server <- function(input,output,session) {
       sprintf('Kokonaisia ehdokkaita %d',p$tested),sprintf('Ratkaisuja %d',p$found))
     if(!is.null(p$continuation_found))
       detail <- c(detail,sprintf('Jatkohaussa löytyneitä nelikkoja %d',p$continuation_found))
+    if(p$stage=='scan' && identical(p$opening_phase,'balanced')) {
+      message <- 'Nelikot eri aloitusvarianteilla'
+      if(!is.null(p$opening_variant))
+        detail[2L] <- sprintf('Aloitus %d/%d · %s',p$theme,p$themes,p$opening_variant)
+    }
     if(p$stage=='scan' && identical(p$opening_phase,'originals'))
       message <- 'Nelikot alkuperäisillä aloituksilla'
     if(p$stage=='scan' && identical(p$opening_phase,'continuations'))
@@ -418,6 +526,8 @@ server <- function(input,output,session) {
       stop_after_results=isTRUE(input$stop_after_results),
       survey_pairs_first=isTRUE(input$survey_pairs_first),
       timing_class_pruning=isTRUE(input$timing_class_pruning),
+      join_in_rests=isTRUE(input$join_in_rests),
+      variable_chain_voices=isTRUE(input$variable_chain_voices),
       forbid_same_motion=isTRUE(input$forbid_same_motion),distinct_themes=distinct,
       ranking=if(is.null(input$ranking)) 'balanced' else input$ranking,
       onset_classes=onset$classes,onset_catalog=onset$catalog,
@@ -443,18 +553,10 @@ server <- function(input,output,session) {
         bank_options$stop_after_results <- FALSE
         bank_options$survey_pairs_first <- FALSE
       }
-      args <- list(themes=t,options=bank_options,opening_variants=chain,
+      args <- list(themes=t,options=bank_options,opening_variants=chain,balanced_openings=chain,
         random_theme_order=isTRUE(input$random_theme_order),random_pair_order=isTRUE(input$random_pair_order))
     }
-    launch_search(method,args,'Haku käynnistyy',
-       if(direct) format_direct_progress else format_search_progress,function(r) {
-         if(chain && !direct) {
-           r$chain_themes <- t
-           r$chain_options <- o
-         }
-         generation_id(generation_id()+1L)
-         bank_result(r)
-       })
+    launch_search(method,args,'Haku käynnistyy',chain_options=if(chain && !direct) o)
   }
   observeEvent(input$run,{
     if(!is.null(search_job())) return()
@@ -462,8 +564,6 @@ server <- function(input,output,session) {
       if(nzchar(conditionMessage(e))) showNotification(conditionMessage(e),type='error')
     })
   })
-  chain_view <- reactiveVal(NULL)
-  extra_bank <- reactiveVal(NULL)
   active_bank <- reactive({
     extra <- extra_bank()
     if(!is.null(extra) && identical(extra$run,generation_id())) extra$bank else bank_result()
@@ -482,35 +582,51 @@ server <- function(input,output,session) {
     o$seconds <- search_seconds()
     launch_search('kaanon_generate',list(themes=bank$chain_themes,options=o,
       opening_variants=TRUE,opening_targets=targets,random_pair_order=isTRUE(input$random_pair_order)),
-      'Haetaan nelikoita ketjujen lopetusvarianteista',
-      function(p,progress) progress$set(value=p$budget_fraction,
-        detail=sprintf('Aloitus %d/%d\nJatkohaussa löytyneitä nelikkoja %d',p$theme,p$themes,p$found)),
-      function(added) {
-        if(added$status=='user_stop')
-          showNotification('Käyttäjä pysäytti jatkonelikkohaun.',type='message')
-        if(!length(added$results)) {
-          showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
-          return()
-        }
-        combined <- c(bank$results,added$results)
-        keys <- vapply(combined,function(r) paste(
-          paste(as.matrix(r$settings),collapse='/'),paste(r$notes$pitch,collapse=','),sep='|'),character(1))
-        added_count <- sum(!duplicated(keys)[seq_along(added$results)+length(bank$results)])
-        if(!added_count) {
-          showNotification('Löydetyt jatkonelikot olivat jo pankissa.',type='message')
-          return()
-        }
-        bank$results <- kaanon_rank(combined[!duplicated(keys)],o$ranking)
-        bank$found_total <- bank$found_total+added_count
-        prior_continuations <- bank$stats$continuation_found
-        if(is.null(prior_continuations)) prior_continuations <- 0L
-        bank$stats$continuation_found <- prior_continuations+added_count
-        bank$tested <- bank$tested+added$tested
-        extra_bank(list(run=generation_id(),bank=bank))
-        chain_view(NULL)
-        showNotification(sprintf('Pankkiin lisättiin %d jatkonelikkoa. Ketjuta pankki uudelleen.',added_count))
-      })
+      'Haetaan nelikoita ketjujen lopetusvarianteista',kind='extend')
   })
+  apply_search_result <- function(request,r,folder=NULL) {
+    if(request$kind=='main') {
+      resumable_folder(if(!is.null(folder) && file.exists(file.path(folder,'checkpoint.rds'))) folder)
+      if(!is.null(request$chain_options)) {
+        r$chain_themes <- request$args$themes
+        r$chain_options <- request$chain_options
+      }
+      generation_id(generation_id()+1L)
+      bank_result(r)
+      return()
+    }
+    if(request$kind=='join') {
+      r$chain_themes <- r$chain_options <- NULL
+      chain_view(list(run=generation_id(),result=r))
+      return()
+    }
+    added <- r
+    bank <- active_bank()
+    o <- request$args$options
+    if(added$status=='user_stop')
+      showNotification('Käyttäjä pysäytti jatkonelikkohaun.',type='message')
+    if(!length(added$results)) {
+      showNotification('Uusia jatkonelikoita ei löytynyt.',type='message')
+      return()
+    }
+    combined <- c(bank$results,added$results)
+    keys <- vapply(combined,function(r) paste(
+      paste(as.matrix(r$settings),collapse='/'),paste(r$notes$pitch,collapse=','),sep='|'),character(1))
+    added_count <- sum(!duplicated(keys)[seq_along(added$results)+length(bank$results)])
+    if(!added_count) {
+      showNotification('Löydetyt jatkonelikot olivat jo pankissa.',type='message')
+      return()
+    }
+    bank$results <- kaanon_rank(combined[!duplicated(keys)],o$ranking)
+    bank$found_total <- bank$found_total+added_count
+    prior_continuations <- bank$stats$continuation_found
+    if(is.null(prior_continuations)) prior_continuations <- 0L
+    bank$stats$continuation_found <- prior_continuations+added_count
+    bank$tested <- bank$tested+added$tested
+    extra_bank(list(run=generation_id(),bank=bank))
+    chain_view(NULL)
+    showNotification(sprintf('Pankkiin lisättiin %d jatkonelikkoa. Ketjuta pankki uudelleen.',added_count))
+  }
   observeEvent(input$build_chain,{
     if(!is.null(search_job())) return()
     if(is.null(active_bank())) {
@@ -534,18 +650,14 @@ server <- function(input,output,session) {
       return()
     }
     o <- bank$chain_options
+    o$join_in_rests <- isTRUE(input$join_in_rests)
+    o$variable_chain_voices <- isTRUE(input$variable_chain_voices)
     o$seconds <- search_seconds()
     o$max_results <- input$results
     launch_search('kaanon_counterpoint_chain',list(themes=bank$chain_themes,options=o,
       segments=limits[1L],per_transition=limits[2L],bank=bank,workers=workers,
       direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction),
-      'Ratkaisupankin nelikoiden ketjutus',
-      function(p,progress) progress$set(value=min(1,p$budget_fraction),
-        detail=sprintf('Jaksoja %d\nLiitosyrityksiä %d',p$chain_segments,p$joins)),
-      function(chain) {
-        chain$chain_themes <- chain$chain_options <- NULL
-        chain_view(list(run=generation_id(),result=chain))
-      })
+      'Ratkaisupankin nelikoiden ketjutus',kind='join')
   })
   result <- reactive({
     bank <- active_bank()
@@ -588,6 +700,29 @@ server <- function(input,output,session) {
       c(input$out_num,as.integer(input$out_den)),input$tempo,input$chord_chain_rhythm))
   })
 
+  output$bank_variant_coverage <- renderUI({
+    bank <- active_bank()
+    req(!is.null(bank$chain_themes))
+    starts <- vapply(bank$results,function(r) r$opening,character(1))
+    ends <- vapply(bank$results,function(r) r$bank_ending,character(1))
+    variants <- sort(unique(c(starts,ends[!is.na(ends)])))
+    coverage <- data.frame(Teemavariantti=variants,
+      Aloituksia=tabulate(match(starts,variants),length(variants)),
+      Lopetuksia=tabulate(match(ends,variants),length(variants)))
+    tagList(
+      h4('Ratkaisupankin teemavariantit'),
+      if(!is.null(bank$stats$eligible_openings)) p(sprintf('Hakuvuoron saaneet aloitusvariantit %d / %d.',
+        length(bank$stats$visited_openings),bank$stats$eligible_openings)),
+      if(nrow(coverage)) {
+        tags$details(open=NA,tags$summary(sprintf('%d aloitusvarianttia ja %d yksiselitteistä lopetusvarianttia',
+          sum(coverage$Aloituksia>0L),sum(coverage$Lopetuksia>0L))),
+          tags$table(class='table table-condensed',
+            tags$thead(tags$tr(lapply(names(coverage),tags$th))),
+            tags$tbody(lapply(seq_len(nrow(coverage)),function(i)
+              tags$tr(lapply(coverage[i,],tags$td))))))
+      } else p('Pankissa ei vielä ole nelikoita.'))
+  })
+
   output$status <- renderPrint({
     r <- result()
     if(!is.null(r$chain_themes) && length(r$results)) {
@@ -597,7 +732,11 @@ server <- function(input,output,session) {
         cat(sprintf('Kaikista löydetyistä nelikoista %d löytyi jatkohaussa.\n',r$stats$continuation_found))
       cat('Valitse Ketjuta pankin ratkaisut.\n')
     } else print(r)
+    if(identical(r$diagnostics$termination,'interrupted'))
+      cat('Näytetään viimeksi levylle tallennetut osatulokset.\n')
     if(identical(r$status,'user_stop')) cat('Käyttäjä pysäytti haun.\n')
+    if(!is.null(resumable_folder()))
+      cat('Hakutila on tallennettu. Voit valita Jatka pysäytettyä hakua.\n')
     if(identical(r$status,'result_limit')) cat('Haku pysäytettiin, koska pyydetty ratkaisumäärä löytyi.\n')
     if(length(r$results)==0 && !identical(r$status,'user_stop')) {
       if(r$status=='search_limit') {
@@ -630,6 +769,7 @@ server <- function(input,output,session) {
       x <- r$results[[i]]; row <- data.frame(Ratkaisu=i,Lahdesavelmuutokset=x$changed_sources,
       Nuottimuutokset=x$changed_occurrences,Virheet=x$evaluation$harmony,Yhteissointiaika=x$evaluation$overlap,Yhteissointeja=x$evaluation$sonority_count,Konsonanssi=round(x$consonance,3))
       if(!is.null(x$segment_count)) row$Jaksoja <- x$segment_count
+      if(!is.null(x$evaluation$peak_voices)) row$Ääniä_enimmillään <- x$evaluation$peak_voices
       if(!is.null(x$segment_note_counts)) row$Sävelmäärät <- paste(x$segment_note_counts,collapse=' → ')
       row
     }))

@@ -33,6 +33,16 @@ try:
         assert any(abs(n[1]-6)<1e-8 for n in restored)
         assert any(abs(n[0]-1/3)<1e-8 for n in restored)
         assert '<html' not in path.read_text()
+
+        path = Path(folder)/'variable-voices.mid'
+        voices = [dict(onset=0.,duration=1.,pitch=60,voice=v) for v in range(1, 21)]
+        io.midi_write(path,voices,[],4,4,60)
+        data = path.read_bytes()
+        assert b'\xff\x21\x01\x01' in data
+        assert bytes([0x99,60,64]) not in data
+        restored = io.midi_read(path)[0]
+        assert len({n[3] for n in restored}) == 20
+
 finally:
     if old_lcm is not None: math.lcm = old_lcm
     if old_indent is not None: ET.indent = old_indent

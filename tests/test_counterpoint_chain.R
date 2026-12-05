@@ -91,6 +91,60 @@ large_leap <- path
 large_leap$last_pitch[1:3] <- 100L
 stopifnot(identical(.join_counterpoint(large_leap,next_piece,options,deadline,identity),'boundary_leap'))
 
+# A later old note leaves a usable internal rest in the same voice.
+gap_path <- path
+late <- gap_path$result$notes[1L,,drop=FALSE]
+late$onset <- 9.25
+late$duration <- .5
+gap_path$result$notes <- rbind(gap_path$result$notes,late)
+gap_path$ends[1L] <- gap_path$end <- late$onset+late$duration
+gap_options <- modifyList(options,list(join_in_rests=TRUE))
+stopifnot(identical(.join_counterpoint(gap_path,next_piece,options,Inf,identity),'voice_busy'))
+gap_joins <- .join_counterpoint(gap_path,next_piece,gap_options,Inf)
+stopifnot(length(gap_joins)>0L)
+for(join in gap_joins) {
+  parts <- split(join$result$notes,join$result$notes$voice)
+  stopifnot(kaanon_evaluate(join$result$notes,gap_options)$valid,
+    all(vapply(parts,function(n)
+      all(head(n$onset+n$duration,-1)<=tail(n$onset,-1)+1e-8),logical(1))),
+    join$ends[['1']]==9.75,join$last_pitch[['1']]==late$pitch)
+}
+out_of_tune <- gap_path
+out_of_tune$result$notes$pitch[nrow(out_of_tune$result$notes)] <- 61
+harmony_options <- modifyList(gap_options,list(allowed_intervals=c(0,3,4,5,7,8,9)))
+stopifnot(kaanon_evaluate(out_of_tune$result$notes,harmony_options)$valid,
+  kaanon_evaluate(next_piece$result$notes,harmony_options)$valid,
+  identical(.join_counterpoint(out_of_tune,next_piece,harmony_options,Inf,identity),'boundary_harmony'))
+backward_leap <- .counterpoint_gap_fit(data.frame(onset=c(0,8),duration=1,pitch=c(60,76)),
+  data.frame(onset=4,duration=1,pitch=58))
+stopifnot(identical(backward_leap,c(18,20)),
+  all(is.na(.counterpoint_gap_fit(data.frame(onset=0,duration=2,pitch=60),
+    data.frame(onset=1,duration=2,pitch=64)))))
+
+# Hold all three old voices through the arrival of the new voices.
+layered_path <- path
+for(v in 1:3) {
+  rows <- which(layered_path$result$notes$voice==v)
+  at <- tail(rows,1L)
+  layered_path$result$notes$duration[at] <- 7-layered_path$result$notes$onset[at]
+}
+layered_path$ends[1:3] <- 7
+flexible <- modifyList(options,list(variable_chain_voices=TRUE))
+stopifnot(identical(.join_counterpoint(layered_path,next_piece,options,Inf,identity),'voice_busy'))
+layered <- .join_counterpoint(layered_path,next_piece,flexible,Inf)
+stopifnot(length(layered)==1L,layered[[1L]]$result$evaluation$valid,
+  layered[[1L]]$result$evaluation$peak_voices==7L,
+  nrow(layered[[1L]]$result$notes)==nrow(layered_path$result$notes)+nrow(next_piece$incoming))
+flexible_harmony <- modifyList(harmony_options,list(variable_chain_voices=TRUE))
+stopifnot(identical(.join_counterpoint(out_of_tune,next_piece,flexible_harmony,Inf,identity),'music_rules'))
+longer_tail <- layered_path
+late$onset <- 10
+late$duration <- 1
+longer_tail$result$notes <- rbind(longer_tail$result$notes,late)
+longer_tail$end <- 11
+stopifnot(identical(.join_counterpoint(longer_tail,next_piece,options,Inf,identity),'no_extension'),
+  .join_counterpoint(longer_tail,next_piece,flexible,Inf)[[1L]]$end==11)
+
 # Early boundary checks preserve every join that would pass the full check.
 pair_options <- modifyList(options,list(stop_after_results=FALSE,max_results=1000))
 ordinary <- kaanon_generate(themes,pair_options,opening_variants=TRUE,opening_targets=path$last)
@@ -101,6 +155,15 @@ joinable <- function(result) Filter(function(r) {
   !is.null(piece) && length(.join_counterpoint(path,piece,pair_options,Inf))>0L
 },result$results)
 keys <- function(results) sort(vapply(results,function(r) .solution_key(r$notes),character(1)))
+gap_search_options <- modifyList(pair_options,list(join_in_rests=TRUE))
+early_gap <- .generate(themes,gap_search_options,progress=NULL,opening_variants=TRUE,
+  opening_targets=gap_path$last,continuation_path=gap_path)
+gap_joinable <- function(result) Filter(function(r) {
+  piece <- .counterpoint_piece(r)
+  !is.null(piece) && length(.join_counterpoint(gap_path,piece,gap_search_options,Inf))>0L
+},result$results)
+stopifnot(length(gap_joinable(ordinary))>0L,
+  identical(keys(gap_joinable(ordinary)),keys(gap_joinable(early_gap))))
 stopifnot(ordinary$status=='exhaustive',early$status=='exhaustive',length(joinable(early))>0L,
   early$tested<ordinary$tested,early$diagnostics$counts['chain_voice_busy']>0L,
   identical(keys(joinable(early)),keys(joinable(ordinary))))
@@ -139,6 +202,36 @@ stopifnot(varied$status=='exhaustive',
   varied$stats$continuation_found>0L,varied$stats$continuation_found<varied$found_total,
   identical(progress_end$continuation_found,varied$stats$continuation_found),
   any(grepl(' / RI / 2x$',varied$stats$continuation_openings)))
+balanced <- kaanon_generate(themes,opening_options,opening_variants=TRUE,balanced_openings=TRUE)
+stopifnot(balanced$status=='exhaustive',identical(balanced$stats$opening_phases,'balanced'),
+  length(balanced$stats$visited_openings)==balanced$stats$eligible_openings,
+  balanced$found_total==varied$found_total,
+  any(vapply(balanced$results,function(r) !is.na(r$bank_ending),logical(1))))
+small_bank <- kaanon_generate(themes,modifyList(opening_options,list(max_results=4L)),
+  opening_variants=TRUE,balanced_openings=TRUE)
+stopifnot(length(unique(vapply(small_bank$results,`[[`,character(1),'opening')))==4L)
+# Persist a partially explored four-voice bank and resume with the same
+# shuffled grid, then compare the exhaustive search and cumulative counts.
+resume_options <- modifyList(options,list(delays=1:2,transpositions=c(0,7),
+  max_results=10000,seconds=Inf,max_candidates=10000))
+set.seed(12)
+complete <- kaanon_generate(themes,resume_options,opening_variants=TRUE,
+  balanced_openings=TRUE,random_theme_order=TRUE,random_pair_order=TRUE)
+set.seed(12)
+saved <- NULL
+first_run <- kaanon_generate(themes,modifyList(resume_options,list(max_candidates=7)),
+  opening_variants=TRUE,balanced_openings=TRUE,random_theme_order=TRUE,random_pair_order=TRUE,
+  save_checkpoint=function(state) saved <<- serialize(state,NULL))
+stopifnot(first_run$tested==7L,!is.null(saved))
+resumed <- kaanon_generate(themes,resume_options,opening_variants=TRUE,balanced_openings=TRUE,
+  resume_checkpoint=unserialize(saved),save_checkpoint=function(state) stop('Search should be exhausted'))
+result_keys <- function(run) sort(vapply(run$results,function(r)
+  paste(.solution_key(r$notes),r$opening,r$bank_ending),character(1)))
+stopifnot(resumed$status=='exhaustive',identical(result_keys(complete),result_keys(resumed)),
+  complete$tested==resumed$tested,complete$stats$pair_tested==resumed$stats$pair_tested,
+  identical(complete$diagnostics$counts,resumed$diagnostics$counts),
+  identical(complete$stats$opening_theme_order,resumed$stats$opening_theme_order))
+
 targeted <- kaanon_generate(themes,opening_options,opening_variants=TRUE,
   opening_targets='T3 / RI / 2x')
 stopifnot(targeted$status=='exhaustive',length(targeted$results)>0L,
