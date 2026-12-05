@@ -8,7 +8,7 @@ kaanoni_setting_defaults <- function() list(
   repair_mode='strict',shift=2,changes=4,nodes=500,seconds=240,
   candidates=10000,results=30,ranking='balanced',export_best=10,merge_duplicates=TRUE,merge_octaves=TRUE,stop_after_results=FALSE,
   survey_pairs_first=FALSE,forbid_same_motion=FALSE,distinct_themes=FALSE,
-  counterpoint_chain=FALSE,chain_segments=4,chain_per_transition=24,
+  counterpoint_chain=FALSE,chain_direct=FALSE,chain_segments=4,chain_per_transition=24,
   chain_bank_size=500,chain_direction='any',
   out_num=4,out_den='4',tempo=60,playback_tempo=60,gap=1)
 

@@ -11,16 +11,20 @@ kaanoni_ui <- function() {
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
     checkboxInput('counterpoint_chain','Neliääninen kontrapunktiketju',saved$counterpoint_chain),
     conditionalPanel('input.counterpoint_chain',
-      numericInput('chain_bank_size','Ratkaisupankin enimmäiskoko',saved$chain_bank_size,min=1,step=1),
-      helpText('Muodosta ratkaisut kerää ensin neliäänisen ratkaisupankin.'),
+      checkboxInput('chain_direct','Jatka ketjua haun aikana',saved$chain_direct),
+      conditionalPanel('input.chain_direct',
+        helpText('Muodosta ratkaisut etsii ketjun suoraan. Sävelmäärä on toive, ja kutakin liitosta varten kokeillaan enintään viittä kelvollista jatkoa.')),
       numericInput('chain_segments','Jaksoja ketjussa',saved$chain_segments,min=2,step=1),
       selectInput('chain_direction','Sävelmäärä nelikosta toiseen',
         c('Vapaa'='any','Kasvava'='increasing','Vähenevä'='decreasing'),selected=saved$chain_direction),
-      numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
+      conditionalPanel('!input.chain_direct',
+        numericInput('chain_bank_size','Ratkaisupankin enimmäiskoko',saved$chain_bank_size,min=1,step=1),
+        helpText('Muodosta ratkaisut kerää ensin neliäänisen ratkaisupankin.'),
+        numericInput('chain_per_transition','Säilytä ratkaisuja kutakin varianttisiirtymää kohti',
         saved$chain_per_transition,min=1,step=1),
-      actionButton('build_chain','Ketjuta pankin ratkaisut'),
-      actionButton('extend_bank','Etsi jatkonelikot'),
-      actionButton('show_chain_bank','Näytä ratkaisupankki')),
+        actionButton('build_chain','Ketjuta pankin ratkaisut'),
+        actionButton('extend_bank','Etsi jatkonelikot'),
+        actionButton('show_chain_bank','Näytä ratkaisupankki'))),
     conditionalPanel('!input.counterpoint_chain',
       checkboxInput('phrase_chain','Säkeet peräkkäisinä kaksiäänisinä kaanoneina',saved$phrase_chain)),
     conditionalPanel('input.phrase_chain && !input.counterpoint_chain',
@@ -218,6 +222,7 @@ server <- function(input,output,session) {
     validate(need(input$delay_step>0 && input$delay_max>=input$delay_min,'Tarkista viiveiden rajat ja askel.'),
              need(length(input$factors)>0,'Valitse rytmikerroin.'))
     chain <- isTRUE(input$counterpoint_chain)
+    direct <- chain && isTRUE(input$chain_direct)
     phrase <- !chain && isTRUE(input$phrase_chain)
     voices <- if(chain) 4L else if(phrase) 2L else as.integer(input$voices)
     mode <- if(chain) 'counterpoint' else if(phrase) 'canon' else input$mode
@@ -230,7 +235,11 @@ server <- function(input,output,session) {
         'Anna nelikon yhteissointivirheille ei-negatiivinen kokonaisluku.'))
     }
     t <- kaanoni_themes(loaded(),if(phrase) input$phrase_bars else if(input$single) NULL else input$bars)
-    if(chain) {
+    if(direct) {
+      segments <- input$chain_segments
+      validate(need(length(segments)==1L && is.finite(segments) && segments>=2L &&
+        segments==floor(segments),'Anna ketjun tavoitepituudeksi vähintään kaksi jaksoa.'))
+    } else if(chain) {
       size <- input$chain_bank_size
       validate(need(length(size)==1L && is.finite(size) && size>=1L && size==floor(size),
         'Anna ratkaisupankin kooksi positiivinen kokonaisluku.'))
@@ -298,6 +307,22 @@ server <- function(input,output,session) {
       }
       if(phrase) kaanoni_phrase_chain(loaded(),input$phrase_bars,o,progress_callback,
         same_transposition=!identical(input$phrase_same_interval,FALSE))
+      else if(direct) {
+        kaanoni_search_counterpoint_chain(t,o,segments=segments,
+          direction=if(is.null(input$chain_direction)) 'any' else input$chain_direction,
+          progress=function(p) {
+            message <- if(p$stage=='done') 'Ketjuhaku päättynyt'
+              else if(is.null(p$opening)) 'Etsitään ketjun ensimmäistä nelikkoa'
+              else paste('Etsitään jatkoa variantille',p$opening)
+            detail <- c(sprintf('Aika %.0f / %.0f s',p$elapsed,p$seconds),
+              sprintf('Jaksoja %d / %d',p$chain_segments,p$target),
+              sprintf('Pareja testattu %d',p$pair_tested),
+              sprintf('Kokonaisia ehdokkaita %d',p$tested),
+              sprintf('Tässä haussa hyväksyttyjä vaihtoehtoja %d',p$found))
+            setProgress(value=if(p$stage=='done') 1 else min(.99,p$budget_fraction),
+              message=message,detail=paste(detail,collapse='\n'))
+          })
+      }
       else if(chain) {
         bank_options <- o
         bank_options$max_results <- size
@@ -437,6 +462,7 @@ server <- function(input,output,session) {
     if(length(r$results)==0) {
       if(r$status=='search_limit') {
         reason <- switch(r$diagnostics$termination,
+          chain_time_limit='Ketjuhaku jäi kesken, koska hakuaika loppui.',
           scan_time_limit='Haku jäi kesken, koska hakuaika loppui.',
           candidate_limit='Haku jäi kesken, koska kokonaisten ehdokkaiden raja täyttyi.',
           repair_limit='Korjaushaku jäi kesken.',

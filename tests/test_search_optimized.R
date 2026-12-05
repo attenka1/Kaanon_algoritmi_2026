@@ -31,7 +31,8 @@ for(v in 2:4) {
       max_harmony_errors=5,seconds=20,max_results=10000)
   expected <- brute(t,o); actual <- kaanoni_generate(t,o)
   stopifnot(actual$status=='exhaustive',identical(sort(vapply(actual$results,function(x) hash(x$notes),character(1))),expected))
-  if(v==4) stopifnot(actual$stats$pair_cache_hits>0,actual$stats$variant_cache_hits>0)
+  if(v==4) stopifnot(actual$stats$pair_cache_hits>0,actual$stats$variant_cache_hits>0,
+    actual$stats$pair_timing_cache_hits>0)
 }
 # Eri teemat, inversiot, epaiskuja salliva saanto ja kokonaisjoukkoraja.
 t2 <- kaanoni_themes(kaanoni_input(kaanoni_notes(0:7,rep(1,8),c(60,62,64,65,60,60,60,60))),bars=1)
@@ -47,10 +48,21 @@ for(sets in list(NULL,c(kaanoni_pc_key(c(60,64)),kaanoni_pc_key(60)))) {
 for(d in c(0.5,1.25)) {
   pair <- list(onset=c(0,.5,1,.25,.75,1.25),duration=rep(d,6),
     pitch=c(67L,69L,71L,60L,62L,64L),voice=rep(2:3,each=3))
+  timing <- .pair_timeline(pair$onset,pair$onset+pair$duration,3L)
   for(weak in c(FALSE,TRUE)) for(hard in c(FALSE,TRUE)) {
     o <- kaanoni_options(voices=3,allow_weak_steps=weak,forbid_crossing=TRUE)
-    stopifnot(identical(.evaluate(pair,o,pair_only=TRUE,hard_only=hard),
-      .evaluate(pair,o,pair_only=TRUE,left_count=3L,hard_only=hard)))
+    for(shift in c(0L,5L,12L)) {
+      moved <- pair
+      moved$pitch[4:6] <- moved$pitch[4:6]+shift
+      general <- .evaluate(moved,o,pair_only=TRUE,hard_only=hard)
+      compact <- .evaluate(moved,o,pair_only=TRUE,left_count=3L,hard_only=hard,
+        compact_error=TRUE,pair_timing=timing)
+      example <- compact$example
+      if(!is.null(example)) example$notes <- paste(example$notes,collapse=',')
+      stopifnot(identical(general,.evaluate(moved,o,pair_only=TRUE,left_count=3L,hard_only=hard)),
+        identical(compact$hard,general$hard),identical(compact$harmony,general$harmony),
+        identical(if(is.null(example)) .empty_errors else as.data.frame(example),general$errors))
+    }
   }
 }
 # Repeated parameter values are redundant, while different transpositions

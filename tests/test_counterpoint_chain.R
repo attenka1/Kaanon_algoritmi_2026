@@ -32,6 +32,16 @@ for(solution in result$results) {
   }
 }
 
+direct <- kaanoni_search_counterpoint_chain(themes,options,segments=4,direction='increasing')
+stopifnot(direct$status=='counterpoint_chain_complete',direct$chain$longest==4L,
+  length(direct$chain$opening_targets)>0L,direct$tested<=options$max_candidates,
+  direct$chain$linked>0L,
+  all(vapply(direct$results,function(r) {
+    length(r$segment_note_counts)==4L && all(r$segment_note_counts==16L) &&
+      nrow(r$notes)==52L && kaanoni_evaluate(r$notes,options)$valid
+  },logical(1))),
+  any(grepl('Haetut jatkoaloitukset',kaanoni_debug(direct),fixed=TRUE)))
+
 # A pitch shift is legal when the shared motif agrees, while a changed
 # duration, an impossible range, and occupied destination voices bar a join.
 make_piece <- function(indices,themes_for_piece=themes,forms=rep('O',4),factors=rep(1,4)) {

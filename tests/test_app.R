@@ -89,6 +89,10 @@ shiny::testServer(server, {
   stopifnot(result()$chain$showing_singles,result()$chain$direction=='decreasing')
   session$setInputs(show_chain_bank=1)
   stopifnot(identical(result()$results,active_bank()$results))
+  session$setInputs(chain_direct=TRUE,chain_direction='increasing',run=2)
+  direct <- result()
+  stopifnot(identical(direct$chain$mode,'direct'),direct$chain$longest==3L,
+    is.null(direct$chain_themes),length(direct$results)>0L)
 })
 unlink(folder,recursive=TRUE)
 
