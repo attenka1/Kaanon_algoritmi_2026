@@ -19,7 +19,10 @@ Tarvitaan R, Shiny-paketti ja komentopolusta löytyvä Python 3. MusicXML-vienti
 Shiny tallentaa syötteen ja hakutulokset projektin `output/searches/`-kansioon.
 Selainikkunan sulkeminen tai yhteyden katkeaminen ei pysäytä hakua. Kun avaat
 sovelluksen uudelleen, uusin haku tai sen tulokset avautuvat automaattisesti.
-Aiemmat haut löytyvät kohdasta **Tallennetut haut**.
+Aiemmat haut löytyvät kohdasta **Tallennetut haut**. Samasta kohdasta voit
+tyhjentää tulosnäkymän tai poistaa uusimman haun automaattisen avaamisen.
+Näkymän tyhjentäminen säilyttää haut levyllä ja antaa käynnissä olevan
+haun jatkua.
 
 Ratkaisu- ja ratkaisupankkihaku tallentaa ensimmäisen hyväksytyn ratkaisun sekä
 sen jälkeen uusia ratkaisuja noin viiden sekunnin välein. Jos hakuprosessi

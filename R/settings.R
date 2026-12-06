@@ -1,6 +1,6 @@
 # Kayttajan asetukset sailyvat paikallisessa JSON-tiedostossa, eivat selainistunnossa.
 kaanon_setting_defaults <- function() list(
-  source_voices='',single=TRUE,bars=4,random_theme_order=FALSE,random_pair_order=FALSE,
+  restore_latest_search=TRUE,source_voices='',single=TRUE,bars=4,random_theme_order=FALSE,random_pair_order=FALSE,
   phrase_chain=FALSE,phrase_bars=5,phrase_errors=5,phrase_same_interval=TRUE,mode='canon',voices='2',forms=character(),
   factors='1',delay_min=1,delay_max=8,delay_step=1,
   transpositions='-12,-7,-5,0,5,7,12',low=36,high=96,overlap=1,

@@ -195,6 +195,17 @@ shiny::testServer(server, {
   session$setInputs(saved_search=basename(live_folder),restore_search=1)
   await_search(session,search_job)
   stopifnot(result()$diagnostics$termination=='interrupted',length(result()$results)>0L)
+  session$setInputs(clear_results=1)
+  stopifnot(is.null(active_bank()),is.null(resumable_folder()),
+    file.exists(file.path(live_folder,'partial.rds')))
+})
+kaanon_save_settings(list(restore_latest_search=FALSE))
+shiny::testServer(server, {
+  session$flushReact()
+  stopifnot(is.null(active_bank()),is.null(search_job()))
+  session$setInputs(saved_search=basename(live_folder),restore_search=1)
+  await_search(session,search_job)
+  stopifnot(length(result()$results)>0L)
 })
 unlink(folder,recursive=TRUE)
 

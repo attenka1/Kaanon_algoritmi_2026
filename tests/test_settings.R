@@ -1,7 +1,6 @@
 source('app.R')
 path <- tempfile(fileext='.json')
-old <- getOption('kaanon.settings_file')
-options(kaanon.settings_file=path)
+old <- options(kaanon.settings_file=path,kaanon.search_archive=tempfile())
 base <- kaanon_setting_defaults()
 values <- modifyList(base,list(voices='4',forms=c('I','RI'),factors=c('0.5','2','1/3','2/3','3/2'),
   allow_weak_steps=TRUE,strong_beat_period=1.5,delay_step=0.5,transpositions='-12,0,12',
@@ -40,7 +39,7 @@ kaanon_save_settings(list(unknown='x',tempo=NA_real_,voices='8'))
 stopifnot(kaanon_load_settings()$tempo==110,kaanon_load_settings()$voices=='4')
 writeLines('not json',path)
 stopifnot(identical(kaanon_load_settings(),base))
-unlink(path); options(kaanon.settings_file=old)
+unlink(path); options(old)
 
 folder <- tempfile()
 dir.create(folder)

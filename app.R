@@ -13,7 +13,9 @@ kaanon_ui <- function() {
     actionButton('resume_search','Jatka pysäytettyä hakua'),
     tags$details(tags$summary('Tallennetut haut'),
       selectInput('saved_search','Haku',choices=character()),
-      actionButton('restore_search','Avaa tallennettu haku')),
+      actionButton('restore_search','Avaa tallennettu haku'),
+      actionButton('clear_results','Tyhjennä tulosnäkymä'),
+      checkboxInput('restore_latest_search','Avaa uusin haku käynnistyksessä',saved$restore_latest_search)),
     textInput('source_voices','Syötteen äänet (tyhjä = kaikki)',saved$source_voices),
     checkboxInput('counterpoint_chain','Neliääninen kontrapunktiketju',saved$counterpoint_chain),
     conditionalPanel('input.counterpoint_chain',
@@ -128,7 +130,7 @@ kaanon_ui <- function() {
   ),mainPanel(
     p('Aika-arvot mitataan neljasosina. MIDI-sävelkorkeus 60 = keski-C. Alkuperäinen syöte säilyy ennallaan.'),
     h4('Syöte'),verbatimTextOutput('input_summary'),
-    h4('Haun tulos'),p('Haun aikana mittari näyttää vaiheen, ajan, nykyisen lähtöteeman, tutkitut ehdokkaat ja ratkaisujen määrän. Palkki näyttää käytetyn ajan osuuden, kun aikaraja on käytössä.'),p('Haku vuorottelee lähtöteemojen välillä ja etsii ensin ilman sävelkorjauksia toimivat vaihtoehdot. Korjausaika jaetaan sen jälkeen ehdokkaiden kesken. Aikaraja voi jättää haun kesken.'),verbatimTextOutput('status'),tableOutput('summary'),
+    h4('Haun tulos'),p('Haun aikana mittari näyttää vaiheen, ajan, nykyisen lähtöteeman, tutkitut ehdokkaat ja ratkaisujen määrän. Palkki näyttää käytetyn ajan osuuden, kun aikaraja on käytössä.'),p('Haku vuorottelee lähtöteemojen välillä ja etsii ensin ilman sävelkorjauksia toimivat vaihtoehdot. Korjausaika jaetaan sen jälkeen ehdokkaiden kesken. Aikaraja voi jättää haun kesken.'),verbatimTextOutput('status'),textOutput('summary_preview'),tableOutput('summary'),
     uiOutput('bank_variant_coverage'),
     tags$details(tags$summary('Miksi ratkaisuja ei löytynyt? / Haun diagnostiikka'),
       verbatimTextOutput('debug_info'),downloadButton('debug_download','Lataa debugraportti')),
@@ -330,6 +332,30 @@ server <- function(input,output,session) {
     attach_search(folder,request)
     invisible(TRUE)
   }
+  restore_previous_view <- function(previous) {
+    if(is.null(previous)) return()
+    generation_id(previous$run)
+    bank_result(previous$bank)
+    extra_bank(previous$extra)
+    chain_view(previous$view)
+  }
+  recover_search <- function(folder,request,finished) {
+    if(!is.null(finished$result)) {
+      apply_search_result(request,finished$result,folder)
+      return()
+    }
+    partial <- read_search(folder,'partial.rds')
+    if(!is.null(partial)) {
+      apply_search_result(request,partial)
+      showNotification('Haku keskeytyi. Levylle tallennetut osatulokset ovat käytettävissä.',duration=NULL)
+    } else {
+      log <- file.path(folder,'worker.log')
+      details <- if(file.exists(log)) tail(readLines(log,warn=FALSE),3L) else character()
+      message <- if(!is.null(finished$error)) finished$error else
+        paste(c('Hakuprosessi päättyi ilman tulosta.',details),collapse=' ')
+      showNotification(message,type='error',duration=NULL)
+    }
+  }
   restore_search <- function(folder) {
     request <- read_search(folder,'request.rds')
     if(is.null(request)) {
@@ -339,21 +365,17 @@ server <- function(input,output,session) {
     if(!is.null(request$upload))
       archived_upload(list(name=request$upload$name,datapath=file.path(folder,request$upload$file)))
     else archived_upload(NULL)
-    previous <- request$previous
-    if(!is.null(previous)) {
-      generation_id(previous$run)
-      bank_result(previous$bank)
-      extra_bank(previous$extra)
-      chain_view(previous$view)
-    }
+    restore_previous_view(request$previous)
     finished <- read_search(folder,'result.rds')
-    if(!is.null(finished$result)) apply_search_result(request,finished$result,folder)
+    started <- file.info(file.path(folder,'request.rds'))$mtime
+    if(!is.null(finished) || worker_exited(list(folder=folder,started=started)))
+      recover_search(folder,request,finished)
     else attach_search(folder,request)
   }
   observeEvent(TRUE,{
     folders <- search_folders()
     refresh_searches()
-    if(length(folders)) restore_search(folders[1L])
+    if(length(folders) && isTRUE(kaanon_load_settings()$restore_latest_search)) restore_search(folders[1L])
   },once=TRUE,priority=10)
   observeEvent(input$restore_search,{
     folders <- search_folders()
@@ -362,6 +384,14 @@ server <- function(input,output,session) {
     if(!is.null(search_job())) search_job()$progress$close()
     search_job(NULL)
     restore_search(folders[at])
+  })
+  observeEvent(input$clear_results,{
+    bank_result(NULL)
+    extra_bank(NULL)
+    chain_view(NULL)
+    resumable_folder(NULL)
+    generation_id(generation_id()+1L)
+    updateSelectizeInput(session,'selected',choices=character(),selected=character(),server=TRUE)
   })
   observeEvent(input$resume_search,{
     if(!is.null(search_job())) {
@@ -390,20 +420,9 @@ server <- function(input,output,session) {
     result_path <- file.path(job$folder,'result.rds')
     finished <- if(file.exists(result_path)) read_search(job$folder,'result.rds')
     if(!is.null(finished) || worker_exited(job)) {
-      if(is.null(finished)) {
-        log <- file.path(job$folder,'worker.log')
-        details <- if(file.exists(log)) tail(readLines(log,warn=FALSE),3L) else character()
-        finished <- list(error=paste(c('Hakuprosessi päättyi ilman tulosta.',details),collapse=' '))
-      }
       job$progress$close()
       search_job(NULL)
-      if(!is.null(finished$error)) {
-        partial <- read_search(job$folder,'partial.rds')
-        if(!is.null(partial)) {
-          apply_search_result(job$request,partial)
-          showNotification('Haku keskeytyi. Viimeksi tallennetut osatulokset palautettiin.',duration=NULL)
-        } else showNotification(finished$error,type='error',duration=NULL)
-      } else apply_search_result(job$request,finished$result,job$folder)
+      recover_search(job$folder,job$request,finished)
       return()
     }
     if(!file.exists(file.path(job$folder,'stop'))) {
@@ -596,6 +615,7 @@ server <- function(input,output,session) {
       bank_result(r)
       return()
     }
+    if(is.null(active_bank())) restore_previous_view(request$previous)
     if(request$kind=='join') {
       r$chain_themes <- r$chain_options <- NULL
       chain_view(list(run=generation_id(),result=r))
@@ -764,9 +784,16 @@ server <- function(input,output,session) {
   output$debug_download <- downloadHandler(filename=function()'kaanon-debug.txt',
     contentType='text/plain; charset=utf-8',content=function(file) writeLines(kaanon_debug(result()),file,useBytes=TRUE))
   outputOptions(output,'debug_download',suspendWhenHidden=FALSE)
+  summary_limit <- 100L
+  output$summary_preview <- renderText({
+    total <- length(result()$results)
+    if(total>summary_limit)
+      sprintf('Taulukossa %d ensimmäistä ratkaisua (%d yhteensä). Kaikki ovat valittavissa ratkaisun numerolla.',
+        summary_limit,total)
+  })
   output$summary <- renderTable({
     r <- result(); if(!length(r$results)) return(NULL)
-    do.call(rbind,lapply(seq_along(r$results),function(i) {
+    do.call(rbind,lapply(seq_len(min(summary_limit,length(r$results))),function(i) {
       x <- r$results[[i]]; row <- data.frame(Ratkaisu=i,Lahdesavelmuutokset=x$changed_sources,
       Nuottimuutokset=x$changed_occurrences,Virheet=x$evaluation$harmony,Yhteissointiaika=x$evaluation$overlap,Yhteissointeja=x$evaluation$sonority_count,Konsonanssi=round(x$consonance,3))
       if(!is.null(x$segment_count)) row$Jaksoja <- x$segment_count
