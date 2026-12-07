@@ -752,7 +752,7 @@ server <- function(input,output,session) {
       if(!is.null(r$stats$continuation_found))
         cat(sprintf('Kaikista löydetyistä nelikoista %d löytyi jatkohaussa.\n',r$stats$continuation_found))
       cat('Valitse Ketjuta pankin ratkaisut.\n')
-    } else print(r)
+    } else print(r,show_details=FALSE)
     if(identical(r$diagnostics$termination,'interrupted'))
       cat('Näytetään viimeksi levylle tallennetut osatulokset.\n')
     if(identical(r$status,'user_stop')) cat('Käyttäjä pysäytti haun.\n')
@@ -835,9 +835,9 @@ server <- function(input,output,session) {
     paste('Tiedostoon viedään',length(r$results),'parasta erillistä ratkaisua. Paras on ensimmäisenä.')
   })
   export <- function(file,ext) {
-    p <- tempfile(fileext=ext); on.exit(unlink(c(p,paste0(p,'.txt'),paste0(p,'.rds'))))
-    kaanon_write(export_result(),p,gap_bars=input$gap,time=c(input$out_num,as.integer(input$out_den)),tempo=input$tempo,
-      merge_duplicates=!identical(input$merge_duplicates,FALSE),merge_octaves=isTRUE(input$merge_octaves))
+    p <- tempfile(fileext=ext); on.exit(unlink(p))
+    .write_prepared_export(export_result(),p,gap_bars=input$gap,
+      time=c(input$out_num,as.integer(input$out_den)),tempo=input$tempo,write_reports=FALSE)
     if(!file.exists(p) || !file.copy(p,file,overwrite=TRUE)) stop('Vientitiedoston kopiointi epäonnistui.')
   }
   output$midi <- downloadHandler(filename=function()'kaanon.mid',contentType='audio/midi',content=function(file)export(file,'.mid'))

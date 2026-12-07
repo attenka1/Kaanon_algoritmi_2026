@@ -4,6 +4,7 @@ import math
 import struct
 import sys
 import zipfile
+from collections import defaultdict, deque
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -61,7 +62,7 @@ def midi_read(path):
     fmt, count, division = struct.unpack('>HHH', data[8:14])
     if fmt == 2 or division & 0x8000: raise ValueError('MIDI format 2 / SMPTE is not supported')
     if not division: raise ValueError('MIDI tick resolution is zero')
-    pos = 8+size; notes = []; meters = {0:(4,4)}; end = 0
+    pos = 8+size; by_voice = defaultdict(list); meters = {0:(4,4)}; end = 0
     for track in range(count):
         if data[pos:pos+4] != b'MTrk': raise ValueError('Missing MIDI track')
         length = struct.unpack('>I',data[pos+4:pos+8])[0]
@@ -89,19 +90,33 @@ def midi_read(path):
                 value = chunk[p] if kind not in (0xc,0xd) else 0
                 if kind not in (0xc,0xd): p += 1
                 key = (channel,a)
+                voice = track*16+channel+1
                 if kind == 9 and value:
-                    if key in active: raise ValueError('Overlapping same-pitch MIDI notes')
-                    active[key] = tick
+                    # Match releases to the oldest unmatched attack of this key.
+                    active.setdefault(key,deque()).append(tick)
                 elif kind == 8 or (kind == 9 and not value):
                     if key in active:
-                        start = active.pop(key)
-                        if tick > start: notes.append((start/division,(tick-start)/division,a,track*16+channel+1))
+                        starts = active[key]
+                        start = starts.popleft()
+                        if not starts: del active[key]
+                        if tick > start: by_voice[voice].append((start,tick,a))
                 elif kind == 0xb and a == 64 and value >= 64:
                     raise ValueError('Remove sustain pedal before reading a melodic MIDI input')
         if active: raise ValueError('Unterminated MIDI notes')
     # Stable compact voice numbers, independent of empty conductor tracks.
-    voices = {v:i+1 for i,v in enumerate(sorted(set(n[3] for n in notes)))}
-    notes = [(a,b,c,voices[v]) for a,b,c,v in notes]
+    notes = []
+    next_voice = len(by_voice)+1
+    for voice, key in enumerate(sorted(by_voice),1):
+        # Every imported stem is monophonic, regardless of MIDI pitch.
+        lanes = [(voice,0)]
+        for start,finish,pitch in sorted(by_voice[key]):
+            lane = next((i for i,(_,last_end) in enumerate(lanes) if last_end <= start),len(lanes))
+            if lane == len(lanes):
+                lanes.append((next_voice,0))
+                next_voice += 1
+            stem,_ = lanes[lane]
+            lanes[lane] = (stem,finish)
+            notes.append((start/division,(finish-start)/division,pitch,stem))
     measures = []; start = 0.; meter_times = sorted(meters)
     while start < end-1e-8:
         num,den = meters[max(t for t in meter_times if t <= start+1e-8)]

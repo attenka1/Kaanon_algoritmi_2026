@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import math
+import struct
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location('notation_io',Path(__file__).resolve().parents[1]/'inst'/'notation_io.py')
@@ -42,6 +43,40 @@ try:
         assert bytes([0x99,60,64]) not in data
         restored = io.midi_read(path)[0]
         assert len({n[3] for n in restored}) == 20
+
+        path = Path(folder)/'retriggered.mid'
+        events = [
+            (0, 0, bytes([0x90,60,64])),
+            (256, 0, bytes([0x90,60,64])),
+            (768, 0, bytes([0x80,60,0])),
+            (1024, 0, bytes([0x90,60,0])),
+            (1024, 0, bytes([0x90,62,64])),
+            (1536, 0, bytes([0x80,62,0])),
+        ]
+        other = [(0, 0, bytes([0x91,64,64])),(512, 0, bytes([0x81,64,0]))]
+        path.write_bytes(b'MThd'+struct.pack('>IHHH',6,1,2,1024)
+                         +io.track(events)+io.track(other))
+        restored = io.midi_read(path)[0]
+        assert sorted(restored) == sorted([
+            (0,.75,60,1),(.25,.75,60,3),(1,.5,62,1),(0,.5,64,2)
+        ])
+
+        path = Path(folder)/'mixed-pitches.mid'
+        events = [
+            (0, 0, bytes([0x90,60,64])),
+            (256, 0, bytes([0x90,64,64])),
+            (512, 0, bytes([0x80,64,0])),
+            (512, 1, bytes([0x90,67,64])),
+            (768, 0, bytes([0x80,67,0])),
+            (1024, 0, bytes([0x80,60,0])),
+        ]
+        path.write_bytes(b'MThd'+struct.pack('>IHHH',6,1,2,1024)
+                         +io.track(events)+io.track(other))
+        assert sorted(io.midi_read(path)[0]) == sorted([
+            (0,1,60,1),(.25,.25,64,3),(.5,.25,67,3),(0,.5,64,2)
+        ])
+
+
 
 finally:
     if old_lcm is not None: math.lcm = old_lcm

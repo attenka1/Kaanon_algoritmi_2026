@@ -165,7 +165,8 @@ kaanon_register_chord_chain <- function(session,source) {
   assign(key,source,envir=.kaanon_chord_chain_sessions)
   session$onSessionEnded(function() {
     source(NULL)
-    rm(list=key,envir=.kaanon_chord_chain_sessions)
+    if(exists(key,envir=.kaanon_chord_chain_sessions,inherits=FALSE))
+      rm(list=key,envir=.kaanon_chord_chain_sessions)
   })
   key
 }

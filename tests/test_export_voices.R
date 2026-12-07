@@ -21,10 +21,26 @@ stopifnot(length(result$results)==1)
 q <- result$results[[1]]$notes
 q$pitch[q$voice==2] <- q$pitch[q$voice==2]+8
 result$results[[1]]$notes <- q
+# The limit counts unique exported scores even if early entries collapse.
+alternatives <- result
+different <- alternatives$results[[1L]]
+different$notes$pitch[1L] <- different$notes$pitch[1L]+1L
+alternatives$results <- list(first=result$results[[1L]],duplicate=result$results[[1L]],different=different)
+for(merge in c(FALSE,TRUE)) for(octaves in c(FALSE,TRUE)) {
+  full <- kaanon_prepare_export(alternatives,merge,octaves)
+  limited <- kaanon_prepare_export(alternatives,merge,octaves,best_n=2L)
+  stopifnot(identical(limited,full),identical(names(limited$results),c('first','different')))
+}
 folder <- tempfile();dir.create(folder)
 for(ext in c('mid','musicxml')) {
  path <- file.path(folder,paste0('merged.',ext))
  kaanon_write(result,path,merge_octaves=TRUE)
+ raw_path <- file.path(folder,paste0('prepared.',ext))
+ .write_prepared_export(kaanon_prepare_export(result,merge_octaves=TRUE),raw_path,
+   gap_bars=1,time=c(4,4),tempo=60,write_reports=FALSE)
+ read_bytes <- function(file) readBin(file,'raw',n=file.info(file)$size)
+ stopifnot(identical(read_bytes(raw_path),read_bytes(path)),
+   !any(file.exists(paste0(raw_path,c('.txt','.rds')))))
  loaded <- kaanon_read(path)
  saved <- readRDS(paste0(path,'.rds'))
  stopifnot(length(unique(loaded$notes$voice))==1,nrow(loaded$notes)==4,

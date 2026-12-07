@@ -2729,7 +2729,7 @@ kaanon_debug <- function(result) {
   lines
 }
 
-print.kaanon_result <- function(x,...) {
+print.kaanon_result <- function(x,...,show_details=TRUE) {
   cat('Ratkaisuja:',length(x$results),' Tarkastettuja kokonaisuuksia:',x$tested,' Tila:',x$status,'\n')
   if(!is.null(x$chain)) {
     if(identical(x$chain$mode,'direct'))
@@ -2745,7 +2745,7 @@ print.kaanon_result <- function(x,...) {
       ' Joista ilman korjauksia:',x$unchanged_found,'\n')
   if(isTRUE(x$options$repair)) cat('Korjaushaussa kasitelty:',x$repair_attempted,
       ' Kesken aikarajalla:',x$repair_limited,'\n')
-  for(i in seq_along(x$results)) {
+  if(show_details) for(i in seq_along(x$results)) {
     r <- x$results[[i]]; cat(i,': muutettuja lahdesavelia',r$changed_sources,
       ', nuottiesiintymia',r$changed_occurrences,', harmoniavirheita',r$evaluation$harmony,', yhteissointeja',r$evaluation$sonority_count,'\n')
   }
@@ -2755,11 +2755,12 @@ print.kaanon_result <- function(x,...) {
 # Vientia varten: taydellinen rytmi ja saveljono verrataan, ei pelkkaa teeman nimea.
 kaanon_export_voices <- function(notes,octaves=FALSE) {
   voices <- sort(unique(notes$voice)); kept <- integer(); mapping <- list()
+  parts <- lapply(split(notes,notes$voice),function(n) n[order(n$onset),,drop=FALSE])
   for(v in voices) {
-    a <- notes[notes$voice==v,]; a <- a[order(a$onset),]
+    a <- parts[[as.character(v)]]
     representative <- v; shift <- 0
     for(k in kept) {
-      b <- notes[notes$voice==k,]; b <- b[order(b$onset),]
+      b <- parts[[as.character(k)]]
       if(nrow(a)!=nrow(b) || any(abs(a$onset-b$onset)>1e-8) ||
          any(abs(a$duration-b$duration)>1e-8)) next
       delta <- a$pitch-b$pitch
@@ -2781,22 +2782,32 @@ kaanon_prepare_export <- function(result,merge_duplicates=TRUE,merge_octaves=FAL
   if(!is.null(best_n) && (length(best_n)!=1 || !is.finite(best_n) || best_n<1 || best_n!=floor(best_n)))
     stop('Vietavien ratkaisujen maara on positiivinen kokonaisluku.')
   ranking <- if(is.null(result$options$ranking)) 'balanced' else result$options$ranking
-  result$results <- kaanon_rank(result$results, ranking)
-  result$results <- lapply(result$results,function(r) {
-    converted <- kaanon_export_voices(r$notes,octaves=merge_octaves)
-    if(!merge_duplicates) {
+  ranked <- kaanon_rank(result$results,ranking)
+  limit <- if(is.null(best_n)) length(ranked) else min(best_n,length(ranked))
+  kept <- integer(limit)
+  seen <- new.env(hash=TRUE,parent=emptyenv())
+  count <- 0L
+  for(i in seq_along(ranked)) {
+    r <- ranked[[i]]
+    if(merge_duplicates) {
+      converted <- kaanon_export_voices(r$notes,octaves=merge_octaves)
+    } else {
       ids <- sort(unique(r$notes$voice))
       converted <- list(notes=r$notes,mapping=data.frame(original=ids,
         representative=ids,output=seq_along(ids),semitones=0))
     }
+    key <- .solution_key(converted$notes)
+    if(!is.null(seen[[key]])) next
+    seen[[key]] <- TRUE
     r$export_notes <- converted$notes
     r$voice_map <- converted$mapping
     r$written_voices <- length(unique(converted$notes$voice))
-    r
-  })
-  keys <- vapply(result$results,function(r) .solution_key(r$export_notes),character(1))
-  result$results <- result$results[!duplicated(keys)]
-  if(!is.null(best_n)) result$results <- head(result$results,best_n)
+    ranked[[i]] <- r
+    count <- count+1L
+    kept[count] <- i
+    if(count==limit) break
+  }
+  result$results <- ranked[kept[seq_len(count)]]
   result
 }
 
@@ -2804,7 +2815,13 @@ kaanon_write <- function(result,path,gap_bars=1,time=c(4,4),tempo=60,best_n=NULL
     merge_duplicates=TRUE,merge_octaves=FALSE) {
   if(!length(result$results)) stop('Ei vietavia ratkaisuja.')
   if(length(time)!=2 || any(time<=0) || gap_bars<0 || tempo<=0) stop('Virheelliset vientiasetukset.')
-  result <- kaanon_prepare_export(result,merge_duplicates,merge_octaves,best_n)
+  prepared <- kaanon_prepare_export(result,merge_duplicates,merge_octaves,best_n)
+  .write_prepared_export(prepared,path,gap_bars,time,tempo)
+}
+
+.write_prepared_export <- function(result,path,gap_bars,time,tempo,write_reports=TRUE) {
+  if(!length(result$results)) stop('Ei vietavia ratkaisuja.')
+  if(length(time)!=2 || any(time<=0) || gap_bars<0 || tempo<=0) stop('Virheelliset vientiasetukset.')
   bar <- time[1]*4/time[2]; cursor <- 0; all <- list(); labels <- list()
   for(i in seq_along(result$results)) {
     r <- result$results[[i]]; n <- r$export_notes
@@ -2839,6 +2856,7 @@ kaanon_write <- function(result,path,gap_bars=1,time=c(4,4),tempo=60,best_n=NULL
   write.csv(do.call(rbind,labels),file.path(tmp,'labels.csv'),row.names=FALSE)
   writeLines(paste(time[1],time[2],tempo),file.path(tmp,'settings.txt'))
   .notation_run('write',normalizePath(path,mustWork=FALSE),tmp)
+  if(!write_reports) return(invisible(path))
   # Koneluettava raportti sisaltaa myos kaikkien virheiden paikat.
   saveRDS(result,paste0(path,'.rds'))
   report <- unlist(lapply(seq_along(result$results),function(i) {
